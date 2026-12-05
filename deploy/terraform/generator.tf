@@ -83,11 +83,6 @@ resource "aws_cloudwatch_event_rule" "cdr" {
   schedule_expression = "cron(0/15 * * * ? *)"
 }
 
-resource "aws_cloudwatch_event_rule" "seq" {
-  name                = "${var.environment}-telecom-seq-schedule"
-  schedule_expression = "cron(0/15 * * * ? *)"
-}
-
 resource "aws_cloudwatch_event_target" "cdr" {
   rule = aws_cloudwatch_event_rule.cdr.name
   arn  = aws_lambda_function.telecom_generator.arn
@@ -98,30 +93,12 @@ resource "aws_cloudwatch_event_target" "cdr" {
   })
 }
 
-resource "aws_cloudwatch_event_target" "seq" {
-  rule = aws_cloudwatch_event_rule.seq.name
-  arn  = aws_lambda_function.telecom_generator.arn
-
-  input = jsonencode({
-    stream       = "seq"
-    daily_target = var.seq_daily_target
-  })
-}
-
 resource "aws_lambda_permission" "cdr" {
   statement_id  = "AllowEventBridgeCDR"
   action        = "lambda:InvokeFunction"
   function_name = aws_lambda_function.telecom_generator.function_name
   principal     = "events.amazonaws.com"
   source_arn    = aws_cloudwatch_event_rule.cdr.arn
-}
-
-resource "aws_lambda_permission" "seq" {
-  statement_id  = "AllowEventBridgeSEQ"
-  action        = "lambda:InvokeFunction"
-  function_name = aws_lambda_function.telecom_generator.function_name
-  principal     = "events.amazonaws.com"
-  source_arn    = aws_cloudwatch_event_rule.seq.arn
 }
 
 resource "aws_iam_role_policy" "telecom_generator_kms" {

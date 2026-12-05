@@ -11,7 +11,6 @@ logger = logging.getLogger(__name__)
 _dynamodb = boto3.client("dynamodb")
 _CONTROL_TABLE = os.environ.get("INTERLOCK_CONTROL_TABLE", "")
 _CDR_DAILY_TARGET = int(os.environ.get("CDR_DAILY_TARGET", "100000000"))
-_SEQ_DAILY_TARGET = int(os.environ.get("SEQ_DAILY_TARGET", "500000000"))
 
 
 def _traffic_weight(hour: float) -> float:
@@ -55,7 +54,7 @@ def update_hourly_sensor(
         return
 
     pipeline_id = f"bronze-{stream}"
-    daily_target = _CDR_DAILY_TARGET if stream == "cdr" else _SEQ_DAILY_TARGET
+    daily_target = _CDR_DAILY_TARGET
     hour_int = int(par_hour)
     expected = _expected_hourly_count(daily_target, hour_int)
 

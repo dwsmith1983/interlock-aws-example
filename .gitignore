@@ -12,9 +12,6 @@ build/
 tfplan
 !terraform.tfvars.example
 
-# Go binaries
-chaos/controller
-
 # Python
 __pycache__/
 *.pyc

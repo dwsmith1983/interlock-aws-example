@@ -24,11 +24,6 @@ def get_phones() -> list[str]:
     return _phones
 
 
-def pick_phone(rng: random.Random) -> str:
-    pool = get_phones()
-    return pool[rng.randint(0, len(pool) - 1)]
-
-
 def pick_phone_pair(rng: random.Random) -> tuple[str, str]:
     pool = get_phones()
     a = rng.randint(0, len(pool) - 1)

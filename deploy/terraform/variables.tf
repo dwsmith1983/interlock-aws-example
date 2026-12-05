@@ -37,12 +37,6 @@ variable "cdr_daily_target" {
   default     = 100000000
 }
 
-variable "seq_daily_target" {
-  description = "Daily target record count for the SEQ stream"
-  type        = number
-  default     = 500000000
-}
-
 variable "data_retention_days" {
   description = "Number of days to retain generated data in S3"
   type        = number
@@ -56,12 +50,6 @@ variable "log_retention_days" {
 }
 
 # Bronze consumer
-variable "phone_hash_salt" {
-  description = "Salt for SHA-256 phone number hashing"
-  type        = string
-  sensitive   = true
-}
-
 variable "bronze_memory_mb" {
   description = "Memory allocation for the bronze consumer Lambda in MB"
   type        = number
@@ -74,43 +62,7 @@ variable "bronze_timeout_s" {
   default     = 300
 }
 
-# Glue
-variable "glue_worker_type" {
-  description = "Glue worker type for aggregation jobs"
-  type        = string
-  default     = "G.1X"
-}
-
-variable "glue_daily_worker_type" {
-  description = "Glue worker type for daily aggregation jobs (G.2X = 128 GB disk)"
-  type        = string
-  default     = "G.2X"
-}
-
-variable "glue_hourly_workers" {
-  description = "Number of Glue workers for hourly aggregation jobs"
-  type        = number
-  default     = 2
-}
-
-variable "glue_daily_workers" {
-  description = "Number of Glue workers for daily aggregation jobs"
-  type        = number
-  default     = 10
-}
-
 # Alerting
-variable "deploy_pipelines" {
-  description = "Which pipeline groups to deploy: dryrun, cdr, seq"
-  type        = set(string)
-  default     = ["dryrun", "cdr", "seq"]
-
-  validation {
-    condition     = alltrue([for p in var.deploy_pipelines : contains(["dryrun", "cdr", "seq"], p)])
-    error_message = "Valid values: \"dryrun\", \"cdr\", \"seq\""
-  }
-}
-
 variable "slack_bot_token" {
   description = "Slack Bot API token for pipeline alerts (empty = logging only)"
   type        = string
@@ -125,7 +77,7 @@ variable "slack_channel_id" {
 }
 
 variable "enable_cmk_encryption" {
-  description = "Enable customer-managed KMS encryption for all resources (S3, SQS, Kinesis, DynamoDB, CloudWatch Logs). Default: false (uses AWS-managed encryption)."
+  description = "Enable customer-managed KMS encryption for all resources (S3, DynamoDB, CloudWatch Logs). Default: false (uses AWS-managed encryption)."
   type        = bool
   default     = false
 }
