@@ -2,20 +2,10 @@
 # placeholders before writing to Interlock control table.
 # This replaces the module's built-in config_loader.tf (disabled via pipelines_path = "").
 #
-# Filtered by var.deploy_pipelines: "dryrun", "cdr", "seq".
+# Only the CDR pipelines are deployed.
 
 locals {
-  all_pipeline_files = fileset("${path.module}/../../pipelines", "*.yaml")
-
-  # Derive group from filename: dryrun-* → "dryrun", *cdr* → "cdr", *seq* → "seq"
-  active_pipeline_files = toset([
-    for f in local.all_pipeline_files : f
-    if (
-      (startswith(f, "dryrun-") && contains(var.deploy_pipelines, "dryrun")) ||
-      (!startswith(f, "dryrun-") && length(regexall("cdr", f)) > 0 && contains(var.deploy_pipelines, "cdr")) ||
-      (!startswith(f, "dryrun-") && length(regexall("seq", f)) > 0 && contains(var.deploy_pipelines, "seq"))
-    )
-  ])
+  active_pipeline_files = fileset("${path.module}/../../pipelines", "*cdr*.yaml")
 
   pipeline_template_vars = {
     environment = var.environment

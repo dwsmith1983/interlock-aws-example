@@ -169,9 +169,6 @@ Each raw file contains up to 100K records (~1.5-3 MB gzipped). Bronze and silver
 ### Build and Deploy
 
 ```bash
-# Build the Delta Lake layer (one-time, requires Docker)
-make build-delta-layer
-
 # Build all Lambda and Glue artifacts
 make build-all
 

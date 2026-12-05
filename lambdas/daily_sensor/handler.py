@@ -13,7 +13,6 @@ _CONTROL_TABLE = os.environ["INTERLOCK_CONTROL_TABLE"]
 # Map hourly pipeline -> daily pipeline
 _DAILY_PIPELINE = {
     "silver-cdr-hour": "silver-cdr-day",
-    "silver-seq-hour": "silver-seq-day",
 }
 
 
