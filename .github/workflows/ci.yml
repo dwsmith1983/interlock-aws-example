@@ -45,7 +45,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Check the interlock ref, fmt and validate
+      - name: Render, check the configs with interlock, fmt and validate
         run: make tf-check
 
   build-interlock:

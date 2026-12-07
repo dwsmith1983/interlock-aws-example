@@ -3,9 +3,12 @@ module "interlock" {
   # from the same commit (make check-interlock-ref).
   source = "git::https://github.com/dwsmith1983/interlock.git//deploy/terraform?ref=2d87b9e39e40962db8f6e847579220081ff203fc"
 
+  # pipelines_path and mapping_file are written by make render, the only
+  # source of pipeline IDs.
   environment    = var.environment
   dist_path      = "${path.module}/../../build/interlock"
-  pipelines_path = ""
+  pipelines_path = "${path.module}/../../build/rendered/pipelines"
+  mapping_file   = "${path.module}/../../build/rendered/mapping.yaml"
   tags           = var.tags
 
   lambda_memory_size  = 256
@@ -29,5 +32,16 @@ module "interlock" {
     watchdog         = -1
     event_sink       = -1
     alert_dispatcher = -1
+  }
+}
+
+# The rendered jobs name the rollup functions of the environment make render
+# was given, recorded in build/rendered/environment. A missing file fails too.
+resource "terraform_data" "rendered_environment" {
+  lifecycle {
+    precondition {
+      condition     = try(trimspace(file("${path.module}/../../build/rendered/environment")), "") == var.environment
+      error_message = "build/rendered was not rendered for environment \"${var.environment}\": run make render ENVIRONMENT=${var.environment}"
+    }
   }
 }

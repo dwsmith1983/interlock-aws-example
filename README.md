@@ -46,17 +46,10 @@ Two data streams flow through three layers:
 
 ### Interlock Orchestration
 
-Seven pipelines are defined in `pipelines/` as declarative YAML:
-
-| Pipeline | Type | Trigger | Job |
-|----------|------|---------|-----|
-| `bronze-cdr` | Event | Sensor `hourly-status` complete | Audit Lambda |
-| `bronze-seq` | Event | Sensor `hourly-status` complete | Audit Lambda |
-| `silver-cdr-hour` | Event | Sensor `audit-result` match | Glue `cdr-agg-hour` |
-| `silver-seq-hour` | Event | Sensor `audit-result` match | Glue `seq-agg-hour` |
-| `silver-cdr-day` | Event | Sensor `daily-status` all hours | Glue `cdr-agg-day` |
-| `silver-seq-day` | Event | Sensor `daily-status` all hours | Glue `seq-agg-day` |
-| `dryrun-weather` | Dry run | Sensor `weather-ready` complete | *(observation only)* |
+Three templates run once per feed (`tyo`, `sin`, `lon`, `nyc`, `lax`, each in its own zone), 15 pipelines.
+`make render` writes them and the mapping file into `build/rendered/` from `pipelines/render.py`, with
+every time from `pipelines/timing.py`; `make tf-check` loads them with interlock's own config checks.
+Templates: `silver-cdr-hour-<feed>` and `silver-cdr-day-<feed>` (level high), `banking-close-<feed>` (critical).
 
 Silver pipelines are fully event-driven — no cron schedules. The bronze consumer writes per-period sensor records to DynamoDB (one row per hour, one per day). When a sensor satisfies the trigger condition, the stream-router starts a Step Functions execution for that period.
 
@@ -265,13 +258,8 @@ glue_jobs/
     seq_agg_hour.py         # Hourly SEQ aggregation
     seq_agg_day.py          # Daily SEQ aggregation
 pipelines/
-    bronze-cdr.yaml         # Bronze CDR audit pipeline
-    bronze-seq.yaml         # Bronze SEQ audit pipeline
-    silver-cdr-hour.yaml    # Silver CDR hourly aggregation
-    silver-seq-hour.yaml    # Silver SEQ hourly aggregation
-    silver-cdr-day.yaml     # Silver CDR daily aggregation
-    silver-seq-day.yaml     # Silver SEQ daily aggregation
-    dryrun-weather.yaml     # Dry run demo — weather station aggregation (observation only)
+    timing.py               # SLA, cutoff, watch window and scenario times per pipeline type
+    render.py               # Templates; renders the pipeline and mapping files (make render)
 lambdas/
     dryrun_demo/
         handler.py          # Weather station simulation (EventBridge 10-min schedule)

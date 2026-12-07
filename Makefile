@@ -1,4 +1,4 @@
-.PHONY: build-generator build-bronze build-interlock build-dashboard-api build-daily-sensor build-dashboard build-banking-generator build-banking-consumer build-banking-aggregator build-banking build-all tf-init tf-apply tf-destroy clean deploy restart-schedules test lint tf-check check-interlock-ref check-interlock-build
+.PHONY: build-generator build-bronze build-interlock build-dashboard-api build-daily-sensor build-dashboard build-banking-generator build-banking-consumer build-banking-aggregator build-banking build-all tf-init tf-apply tf-destroy clean deploy restart-schedules test lint tf-check check-interlock-ref check-interlock-build render check-configs
 
 SHELL := bash
 
@@ -6,7 +6,7 @@ GENERATOR_DIR := generator
 BRONZE_DIR := bronze_consumer
 BUILD_DIR := build
 DEPLOY_DIR := deploy/terraform
-ENVIRONMENT := dev
+ENVIRONMENT ?= dev
 AWS_REGION := ap-southeast-1
 
 # Interlock commit the module source and the Lambda binaries both come from.
@@ -31,6 +31,11 @@ GIT_FILES = git -c core.quotepath=off ls-files $(1) | LC_ALL=C sort
 SRC_TAR := LC_ALL=C comm -23 <($(call GIT_FILES,-co --exclude-standard)) <($(call GIT_FILES,-d)) | tar -T - -cf -
 DOCKER_RUN := docker run --rm -i --memory 2g --cpus 2
 UNPACK := set -e; mkdir /w; cd /w; tar -xf -
+
+# make render writes the pipeline files and the mapping file the module reads
+# (pipelines_path and mapping_file in interlock.tf) here.
+RENDERED_DIR := $(BUILD_DIR)/rendered
+SFN_TIMEOUT_SECONDS := $(shell awk '$$1 == "sfn_timeout_seconds" {print $$3}' $(DEPLOY_DIR)/interlock.tf)
 
 check-interlock-ref:
 	@[[ "$(INTERLOCK_REF)" =~ ^[0-9a-f]{40}$$ ]] || \
@@ -123,7 +128,7 @@ build-all: build-generator build-bronze build-interlock build-daily-sensor build
 tf-init:
 	cd $(DEPLOY_DIR) && terraform init
 
-tf-apply: check-interlock-build
+tf-apply: check-interlock-build check-configs
 	cd $(DEPLOY_DIR) && terraform apply
 
 tf-destroy:
@@ -146,15 +151,32 @@ clean:
 test:
 	set -o pipefail; $(SRC_TAR) | $(DOCKER_RUN) $(PY_IMAGE) sh -c '$(UNPACK); \
 		pip install -q --root-user-action=ignore boto3 pytest==$(PYTEST_VERSION); \
-		python -m pytest -q -p no:cacheprovider generator'
+		python -m pytest -q -p no:cacheprovider generator pipelines'
 
 lint:
 	set -o pipefail; $(SRC_TAR) | $(DOCKER_RUN) $(PY_IMAGE) sh -c '$(UNPACK); \
 		pip install -q --root-user-action=ignore ruff==$(RUFF_VERSION); \
 		ruff check --no-cache .'
 
+# Renders in a container and streams the files back, replacing the directory
+# whole so a removed pipeline leaves no file behind.
+render:
+	rm -rf $(RENDERED_DIR) && mkdir -p $(RENDERED_DIR)
+	set -o pipefail; $(SRC_TAR) | $(DOCKER_RUN) $(PY_IMAGE) sh -c '$(UNPACK); \
+		python -m pipelines.render --environment "$(ENVIRONMENT)" --out /tmp/rendered; \
+		tar -C /tmp/rendered -cf - .' | tar -C $(RENDERED_DIR) -xf -
+
+# terraform validate never reads the pipeline files. This loads them with the
+# config checks of interlock's Lambdas at INTERLOCK_REF, which reject a bad
+# row as CONFIG_INVALID at run time.
+check-configs: check-interlock-ref render
+	set -o pipefail; tar -cf - deploy/configcheck/main.go $(RENDERED_DIR)/pipelines | $(DOCKER_RUN) $(GO_IMAGE) sh -c '$(UNPACK); \
+		git init -q /src; cd /src; git fetch -q --depth 1 $(INTERLOCK_REPO) $(INTERLOCK_REF); git checkout -q FETCH_HEAD; \
+		mkdir cmd/configcheck; cp /w/deploy/configcheck/main.go cmd/configcheck/; \
+		go run ./cmd/configcheck -sfn-timeout $(SFN_TIMEOUT_SECONDS)s /w/$(RENDERED_DIR)/pipelines/*.yaml'
+
 # Empty stub zips stand in for the Lambda packages that filebase64sha256 reads.
-tf-check: check-interlock-ref
+tf-check: check-interlock-ref check-configs
 	set -o pipefail; $(SRC_TAR) | $(DOCKER_RUN) --entrypoint sh $(TF_IMAGE) -c '$(UNPACK); \
 		for f in $$(grep -ho "build/[a-z-]*\.zip" $(DEPLOY_DIR)/*.tf) $(INTERLOCK_HANDLERS:%=build/interlock/%.zip); do \
 			mkdir -p $$(dirname $$f); touch $$f; done; \
