@@ -14,10 +14,9 @@ by default, expressed in UTC as 21 or configurable).
 import json
 import logging
 import os
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import boto3
-import botocore.exceptions
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
@@ -118,7 +117,7 @@ def lambda_handler(event: dict, context: object) -> dict:
     if not records:
         return {"statusCode": 200, "body": "no records"}
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     now_iso = now.isoformat()
     par_day = now.strftime("%Y%m%d")
 

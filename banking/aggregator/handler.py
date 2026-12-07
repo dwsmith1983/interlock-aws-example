@@ -8,7 +8,7 @@ a daily summary.  This Lambda proves the trigger pipeline works end-to-end.
 import json
 import logging
 import os
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import boto3
 
@@ -22,7 +22,7 @@ _OUTPUT_BUCKET = os.environ["OUTPUT_BUCKET"]
 
 def lambda_handler(event: dict, context: object) -> dict:
     """Aggregate daily banking transactions."""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     date_prefix = now.strftime("%Y-%m-%d")
 
     # List all processed batches for today.

@@ -2,7 +2,7 @@
 import logging
 import math
 import os
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import boto3
 
@@ -58,7 +58,7 @@ def update_hourly_sensor(
     hour_int = int(par_hour)
     expected = _expected_hourly_count(daily_target, hour_int)
 
-    now = datetime.now(timezone.utc).isoformat()
+    now = datetime.now(UTC).isoformat()
     sensor_suffix = f"#{par_day}T{par_hour}"
     key = {
         "PK": {"S": f"PIPELINE#{pipeline_id}"},

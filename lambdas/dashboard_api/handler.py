@@ -9,11 +9,11 @@ import os
 import re
 import time
 from collections import defaultdict
-from datetime import datetime, timezone, timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import boto3
-from boto3.dynamodb.conditions import Key, Attr
+from boto3.dynamodb.conditions import Attr, Key
 
 TABLE_NAME = os.environ.get("EVENTS_TABLE", "interlock-events")
 _dynamodb = boto3.resource("dynamodb")
@@ -159,7 +159,7 @@ def _handle_pipeline_events(event, pipeline_id):
 
     # Calculate SK range from date (and optional hour)
     try:
-        day_start = datetime.strptime(date_str, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+        day_start = datetime.strptime(date_str, "%Y-%m-%d").replace(tzinfo=UTC)
     except ValueError:
         return _response(400, {"error": "Invalid date format. Expected YYYY-MM-DD"})
 
@@ -255,7 +255,7 @@ def _handle_timeline(event):
 
     try:
         day_start = datetime.strptime(date_str, "%Y-%m-%d").replace(
-            tzinfo=timezone.utc
+            tzinfo=UTC
         )
     except ValueError:
         return _response(400, {"error": "Invalid date format. Expected YYYY-MM-DD"})

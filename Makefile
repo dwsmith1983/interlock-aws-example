@@ -1,4 +1,6 @@
-.PHONY: build-generator build-bronze build-interlock build-dashboard-api build-daily-sensor build-dashboard build-banking-generator build-banking-consumer build-banking-aggregator build-banking build-all tf-init tf-apply tf-destroy clean deploy restart-schedules
+.PHONY: build-generator build-bronze build-interlock build-dashboard-api build-daily-sensor build-dashboard build-banking-generator build-banking-consumer build-banking-aggregator build-banking build-all tf-init tf-apply tf-destroy clean deploy restart-schedules test lint tf-check check-interlock-ref check-interlock-build
+
+SHELL := bash
 
 GENERATOR_DIR := generator
 BRONZE_DIR := bronze_consumer
@@ -6,6 +8,41 @@ BUILD_DIR := build
 DEPLOY_DIR := deploy/terraform
 ENVIRONMENT := dev
 AWS_REGION := ap-southeast-1
+
+# Interlock commit the module source and the Lambda binaries both come from.
+# deploy/terraform/interlock.tf must pin the same ref (make check-interlock-ref).
+INTERLOCK_REF := 2d87b9e39e40962db8f6e847579220081ff203fc
+INTERLOCK_REPO := https://github.com/dwsmith1983/interlock.git
+INTERLOCK_SOURCE := git::$(INTERLOCK_REPO)//deploy/terraform?ref=$(INTERLOCK_REF)
+INTERLOCK_HANDLERS := stream-router orchestrator sla-monitor watchdog event-sink alert-dispatcher
+
+# golang:1.26.11, pinned by index digest.
+GO_IMAGE := golang:1.26.11@sha256:dd1390438221f8eeb6ac8d2c298a22a55a7212a09d2e66bee100f6103e036d62
+PY_IMAGE := python:3.12-slim
+TF_IMAGE := hashicorp/terraform:1.17.2
+RUFF_VERSION := 0.17.6
+PYTEST_VERSION := 9.2.0
+
+# Streams tracked and new files, less tracked files deleted from the working
+# tree, into a throwaway container. Gitignored files (build output,
+# terraform.tfvars, state) never leave the host. Recipes that pipe it start
+# with set -o pipefail.
+GIT_FILES = git -c core.quotepath=off ls-files $(1) | LC_ALL=C sort
+SRC_TAR := LC_ALL=C comm -23 <($(call GIT_FILES,-co --exclude-standard)) <($(call GIT_FILES,-d)) | tar -T - -cf -
+DOCKER_RUN := docker run --rm -i --memory 2g --cpus 2
+UNPACK := set -e; mkdir /w; cd /w; tar -xf -
+
+check-interlock-ref:
+	@[[ "$(INTERLOCK_REF)" =~ ^[0-9a-f]{40}$$ ]] || \
+		{ echo "INTERLOCK_REF must be a full 40-character commit sha, not '$(INTERLOCK_REF)'" >&2; exit 1; }
+	@grep -Fqx '  source = "$(INTERLOCK_SOURCE)"' $(DEPLOY_DIR)/interlock.tf || \
+		{ echo "$(DEPLOY_DIR)/interlock.tf must set source = \"$(INTERLOCK_SOURCE)\"" >&2; exit 1; }
+	@echo "interlock.tf pins INTERLOCK_REF $(INTERLOCK_REF)"
+
+# Stops a deploy of zips built from another ref.
+check-interlock-build:
+	@[[ "$$(cat $(BUILD_DIR)/interlock/.ref 2>/dev/null)" == "$(INTERLOCK_REF)" ]] || \
+		{ echo "$(BUILD_DIR)/interlock was not built at INTERLOCK_REF $(INTERLOCK_REF): run make build-interlock" >&2; exit 1; }
 
 build-generator:
 	@echo "Packaging telecom-generator Lambda..."
@@ -19,9 +56,18 @@ build-bronze:
 	@zip -r $(BUILD_DIR)/bronze-consumer.zip $(BRONZE_DIR) -x '$(BRONZE_DIR)/__pycache__/*' '*.pyc'
 	@echo "Built $(BUILD_DIR)/bronze-consumer.zip"
 
-build-interlock:
-	@echo "Building Interlock Lambda binaries..."
-	@scripts/build_interlock.sh
+# Builds the six handlers with interlock's own deploy/build.sh at INTERLOCK_REF.
+# Only the zips come out, into build/interlock, with .ref naming the commit.
+build-interlock: check-interlock-ref
+	@mkdir -p $(BUILD_DIR)/interlock
+	docker run --rm --memory 4g --cpus 4 -v "$(CURDIR)/$(BUILD_DIR)/interlock:/out" $(GO_IMAGE) sh -c '\
+		set -e; find /out \( -name "*.zip" -o -name .ref \) -delete; \
+		apt-get update -qq; apt-get install -y -qq zip >/dev/null; \
+		git init -q /src; cd /src; git fetch -q --depth 1 $(INTERLOCK_REPO) $(INTERLOCK_REF); git checkout -q FETCH_HEAD; \
+		deploy/build.sh; \
+		for h in $(INTERLOCK_HANDLERS); do cp deploy/dist/$$h.zip /out/; done; \
+		echo $(INTERLOCK_REF) > /out/.ref; \
+		chown $(shell id -u):$(shell id -g) /out/*.zip /out/.ref'
 
 build-dashboard-api:
 	@echo "Packaging dashboard-api Lambda..."
@@ -77,7 +123,7 @@ build-all: build-generator build-bronze build-interlock build-daily-sensor build
 tf-init:
 	cd $(DEPLOY_DIR) && terraform init
 
-tf-apply:
+tf-apply: check-interlock-build
 	cd $(DEPLOY_DIR) && terraform apply
 
 tf-destroy:
@@ -95,3 +141,23 @@ deploy: tf-apply restart-schedules
 
 clean:
 	rm -rf $(BUILD_DIR)
+
+# The lambdas/dashboard_api tests come back with the dashboard after v0.12.0.
+test:
+	set -o pipefail; $(SRC_TAR) | $(DOCKER_RUN) $(PY_IMAGE) sh -c '$(UNPACK); \
+		pip install -q --root-user-action=ignore boto3 pytest==$(PYTEST_VERSION); \
+		python -m pytest -q -p no:cacheprovider generator'
+
+lint:
+	set -o pipefail; $(SRC_TAR) | $(DOCKER_RUN) $(PY_IMAGE) sh -c '$(UNPACK); \
+		pip install -q --root-user-action=ignore ruff==$(RUFF_VERSION); \
+		ruff check --no-cache .'
+
+# Empty stub zips stand in for the Lambda packages that filebase64sha256 reads.
+tf-check: check-interlock-ref
+	set -o pipefail; $(SRC_TAR) | $(DOCKER_RUN) --entrypoint sh $(TF_IMAGE) -c '$(UNPACK); \
+		for f in $$(grep -ho "build/[a-z-]*\.zip" $(DEPLOY_DIR)/*.tf) $(INTERLOCK_HANDLERS:%=build/interlock/%.zip); do \
+			mkdir -p $$(dirname $$f); touch $$f; done; \
+		terraform fmt -check -recursive $(DEPLOY_DIR); \
+		terraform -chdir=$(DEPLOY_DIR) init -backend=false -input=false -no-color >/dev/null; \
+		terraform -chdir=$(DEPLOY_DIR) validate -no-color'

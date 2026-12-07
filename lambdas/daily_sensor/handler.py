@@ -1,6 +1,7 @@
 """Update daily-status sensor when silver hourly jobs complete."""
 import logging
 import os
+from datetime import UTC, datetime
 
 import boto3
 
@@ -46,9 +47,7 @@ def handler(event, context):
 
 def _update_daily_sensor(daily_pipeline, par_day, par_hour):
     """Add completed hour to daily-status sensor. Trigger daily when all 24 present."""
-    from datetime import datetime, timezone
-
-    now = datetime.now(timezone.utc).isoformat()
+    now = datetime.now(UTC).isoformat()
 
     daily_key = {
         "PK": {"S": f"PIPELINE#{daily_pipeline}"},

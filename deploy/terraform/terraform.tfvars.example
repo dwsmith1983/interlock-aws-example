@@ -1,0 +1,31 @@
+# Copy to terraform.tfvars (gitignored) and fill in. Every value here is a
+# placeholder or the default; never commit real values.
+
+environment = "dev"
+aws_region  = "us-east-1"
+
+# Slack is optional: leave the token empty and alerts are only logged.
+slack_bot_token  = ""
+slack_channel_id = ""
+
+# Optional email subscription to the critical and high alert topics. AWS sends
+# a confirmation mail that must be accepted before alerts arrive.
+alert_email = ""
+
+# Customer managed KMS key for the interlock tables and queues, the alert
+# topics, the data bucket and the example's log groups.
+# A first apply with it on needs `terraform apply -target=aws_kms_key.main` first, until interlock fixes its module.
+enable_cmk_encryption = false
+
+# Optional tuning, shown with the defaults.
+# log_retention_days  = 7
+# data_retention_days = 7
+# cdr_daily_target    = 100000000
+# generator_memory_mb = 3008
+# generator_timeout_s = 900
+# bronze_memory_mb    = 2048
+# bronze_timeout_s    = 300
+# tags = {
+#   Project   = "interlock-aws-example"
+#   ManagedBy = "terraform"
+# }
