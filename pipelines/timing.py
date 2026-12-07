@@ -27,6 +27,7 @@ class Timing:
     on_time: timedelta  # the last on-time input lands
     slow: timedelta  # held-back input lands, after the breach
     late: timedelta  # stragglers land after the run completed
+    evaluation_window: timedelta | None = None  # schedule.evaluation.window, when not the 1h default
 
 
 def _hm(hours: int, minutes: int = 0) -> timedelta:
@@ -42,10 +43,12 @@ TIMINGS = {
     ),
     # Day D: partner file at D+1 00:30 (hour 23's rollup ends by 00:05),
     # warning 01:30, breach 02:00, slow partner file 02:15, cutoff 03:00, late
-    # CDR file 03:30.
+    # CDR file 03:30. One evaluation waits from hour 23's rollup for the
+    # partner file until past the cutoff.
     "silver-cdr-day": Timing(
         hourly=False, breach=_hm(26), expected_duration=_hm(0, 30), cutoff=_hm(27),
         watch_window=_hm(4), on_time=_hm(24, 30), slow=_hm(26, 15), late=_hm(27, 30),
+        evaluation_window=_hm(3, 15),
     ),
     # Day D: close marker 17:05, warning 17:45, breach 18:00, slow close marker
     # 18:10, back-dated transactions 18:40, cutoff 19:00.

@@ -52,7 +52,7 @@ EXPECTED = {
     ),
     "silver-cdr-day-lon": (
         {"timezone": "Europe/London", "trigger": {**DAY_TRIGGER, "cutoff": "03:00", "cutoffDayOffset": 1},
-         "evaluation": {"window": "3h", "interval": "5m"}},
+         "evaluation": {"window": "195m", "interval": "5m"}},
         {"deadline": "02:00", "deadlineDayOffset": 1, "expectedDuration": "30m", "timezone": "Europe/London"},
         [DAY_TRIGGER, {"key": "partner-file", "check": "exists"}], "4h", "dev-cdr-rollup-day",
     ),

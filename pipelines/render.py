@@ -37,8 +37,6 @@ TEMPLATES = {
         "description": "Daily CDR rollup with the partner file", "function": "cdr-rollup-day", "criticality": "high",
         "trigger": _rule("daily-status", "equals", "all_hours_complete", True),
         "rules": [_rule("partner-file", "exists")],
-        # One evaluation waits from hour 23's rollup (00:05) for the partner file up to the cutoff.
-        "schedule": {"evaluation": {"window": "3h", "interval": "5m"}},
     },
     "banking-close": {
         "description": "Close of business rollup", "function": "banking-rollup", "criticality": "critical",
@@ -79,7 +77,8 @@ def pipeline(template: str, feed: str, environment: str) -> dict:
         "schedule": {
             "timezone": zone,
             "trigger": _with_offset(spec["trigger"], "cutoff", t.cutoff, t),
-            **spec.get("schedule", {}),
+            **({"evaluation": {"window": go_duration(t.evaluation_window), "interval": "5m"}}
+               if t.evaluation_window else {}),
         },
         "sla": _with_offset(
             {"expectedDuration": go_duration(t.expected_duration), "timezone": zone}, "deadline", t.breach, t
