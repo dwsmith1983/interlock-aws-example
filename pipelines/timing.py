@@ -21,6 +21,10 @@ FEEDS = {"tyo": "Asia/Tokyo", "sin": "Asia/Singapore", "lon": "Europe/London",
 # this is the 10 minute margin the scenario timings keep.
 MAX_LANDING_LAG = timedelta(minutes=10)
 
+# Interlock's sensor docs: a per-period row's ttl must be later than 8 days
+# after its date's cutoff and the end of the watch window.
+TTL_AFTER_CUTOFF = timedelta(days=9)
+
 
 @dataclass(frozen=True)
 class Timing:

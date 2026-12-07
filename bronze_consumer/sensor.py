@@ -17,17 +17,14 @@ redelivery nor an SQS retry changes it.
 """
 import re
 from dataclasses import dataclass, replace
-from datetime import date, datetime, time, timedelta
-from zoneinfo import ZoneInfo
+from datetime import date, datetime
 
 from botocore.exceptions import ClientError
 
 from pipelines.render import TEMPLATES
-from pipelines.timing import FEEDS, TIMINGS
+from pipelines.scenario import cutoff_at
+from pipelines.timing import FEEDS, TTL_AFTER_CUTOFF
 
-# Interlock's sensor docs: a per-period row's ttl must be later than 8 days
-# after its date's cutoff and the end of the watch window.
-TTL_AFTER_CUTOFF = timedelta(days=9)
 STRAGGLER = "straggler"  # top-level marker, outside the data the rules read
 LAG_SENSOR = "consumer_lag"
 _KIND = r"(?P<kind>partial|complete|straggler)\.json"
@@ -72,9 +69,9 @@ class Row:
         return trigger["field"] if self.sensor.startswith(trigger["key"] + "#") else "complete"
 
     def ttl(self) -> int:
-        start = datetime.combine(self.day, time(int(self.hour or 0)))
-        cutoff = start + TIMINGS[self.template].cutoff
-        return int((cutoff + TTL_AFTER_CUTOFF).replace(tzinfo=ZoneInfo(FEEDS[self.feed])).timestamp())
+        # Adding to an aware time moves its wall clock, as adding before the zone would.
+        cutoff = cutoff_at(self.template, self.feed, self.sensor.partition("#")[2])
+        return int((cutoff + TTL_AFTER_CUTOFF).timestamp())
 
     def data(self, now: datetime) -> dict:
         """The run date, local to the feed as the key names it, and updatedAt in epoch ms."""

@@ -1,12 +1,11 @@
-# ---------- Daily Sensor: EventBridge -> Lambda ----------
-# Fires on JOB_COMPLETED from silver hourly pipelines to gate daily SFN.
-
-# ---- Lambda function ----
+# Daily sensor (lambdas/daily_sensor): Interlock's JOB_COMPLETED for an hourly
+# CDR rollup adds the hour to the feed's daily-status row, the daily CDR's
+# trigger, which passes once all hours of the day have completed.
 
 resource "aws_lambda_function" "daily_sensor" {
   function_name    = "${var.environment}-daily-sensor"
   role             = aws_iam_role.daily_sensor.arn
-  handler          = "handler.handler"
+  handler          = "lambdas.daily_sensor.handler.lambda_handler"
   runtime          = "python3.12"
   architectures    = ["arm64"]
   memory_size      = 128
@@ -23,8 +22,8 @@ resource "aws_lambda_function" "daily_sensor" {
   tags = var.tags
 }
 
-# ---- EventBridge rule: JOB_COMPLETED from silver hourly pipelines ----
-
+# JOB_COMPLETED of every feed's hourly rollup (silver-cdr-hour-<feed>,
+# pipelines/render.py), reruns included; the handler counts each hour once.
 resource "aws_cloudwatch_event_rule" "daily_sensor" {
   name           = "${var.environment}-daily-sensor-trigger"
   event_bus_name = module.interlock.event_bus_name
@@ -33,7 +32,7 @@ resource "aws_cloudwatch_event_rule" "daily_sensor" {
     source      = ["interlock"]
     detail-type = ["JOB_COMPLETED"]
     detail = {
-      pipelineId = [{ prefix = "silver-" }]
+      pipelineId = [{ prefix = "silver-cdr-hour-" }]
     }
   })
 
@@ -71,11 +70,22 @@ resource "aws_iam_role" "daily_sensor" {
   tags = var.tags
 }
 
-resource "aws_iam_role_policy_attachment" "daily_sensor_basic" {
-  role       = aws_iam_role.daily_sensor.name
-  policy_arn = "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
+# Terraform creates the log group, so the role only writes to it.
+resource "aws_iam_role_policy" "daily_sensor_logs" {
+  name = "cloudwatch-logs"
+  role = aws_iam_role.daily_sensor.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Action   = ["logs:CreateLogStream", "logs:PutLogEvents"]
+      Effect   = "Allow"
+      Resource = "${aws_cloudwatch_log_group.daily_sensor.arn}:*"
+    }]
+  })
 }
 
+# Every write is an UpdateItem; the handler reads nothing.
 resource "aws_iam_role_policy" "daily_sensor_dynamodb" {
   name = "control-table-write"
   role = aws_iam_role.daily_sensor.id
@@ -83,11 +93,8 @@ resource "aws_iam_role_policy" "daily_sensor_dynamodb" {
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
-      Effect = "Allow"
-      Action = [
-        "dynamodb:UpdateItem",
-        "dynamodb:GetItem",
-      ]
+      Effect   = "Allow"
+      Action   = "dynamodb:UpdateItem"
       Resource = module.interlock.control_table_arn
     }]
   })
@@ -102,22 +109,23 @@ resource "aws_cloudwatch_log_group" "daily_sensor" {
   tags              = var.tags
 }
 
+# With the customer key, DynamoDB calls kms:Decrypt as the function for the
+# table key; the key is usable only through DynamoDB.
 resource "aws_iam_role_policy" "daily_sensor_kms" {
   count = var.enable_cmk_encryption ? 1 : 0
-  name  = "kms-access"
+  name  = "kms-decrypt"
   role  = aws_iam_role.daily_sensor.id
 
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [
       {
-        Action = [
-          "kms:Decrypt",
-          "kms:GenerateDataKey",
-          "kms:DescribeKey"
-        ]
+        Action   = "kms:Decrypt"
         Effect   = "Allow"
         Resource = [local.kms_key_arn]
+        Condition = {
+          StringEquals = { "kms:ViaService" = "dynamodb.${var.aws_region}.amazonaws.com" }
+        }
       }
     ]
   })

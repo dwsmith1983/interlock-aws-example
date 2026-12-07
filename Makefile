@@ -66,8 +66,8 @@ build-bronze:
 	@mkdir -p $(BUILD_DIR)
 	@rm -f $(BUILD_DIR)/bronze-consumer.zip
 	@zip -r $(BUILD_DIR)/bronze-consumer.zip $(BRONZE_DIR) pipelines -x '*/__pycache__/*' '*.pyc' '*/tests/*'
-	@zipinfo -1 $(BUILD_DIR)/bronze-consumer.zip | awk '/(^|\/)tests\// {bad = 1} $$0 ~ /^pipelines\/(render|timing)\.py$$/ {ok++} END {exit bad || ok != 2}' || \
-		{ echo "$(BUILD_DIR)/bronze-consumer.zip must hold pipelines/render.py and timing.py and no tests" >&2; exit 1; }
+	@zipinfo -1 $(BUILD_DIR)/bronze-consumer.zip | awk '/(^|\/)tests\// {bad = 1} $$0 ~ /^pipelines\/(render|scenario|timing)\.py$$/ {ok++} END {exit bad || ok != 3}' || \
+		{ echo "$(BUILD_DIR)/bronze-consumer.zip must hold pipelines/render.py, scenario.py and timing.py and no tests" >&2; exit 1; }
 	@echo "Built $(BUILD_DIR)/bronze-consumer.zip"
 
 # Builds the six handlers with interlock's own deploy/build.sh at INTERLOCK_REF.
@@ -92,13 +92,15 @@ build-dashboard-api:
 	@rm -rf $(BUILD_DIR)/dashboard-api-pkg
 	@echo "Built $(BUILD_DIR)/dashboard-api.zip"
 
+# The daily sensor imports pipelines/, so it goes into the zip; boto3 comes
+# with the runtime. A stale zip is removed first.
 build-daily-sensor:
 	@echo "Packaging daily-sensor Lambda..."
-	@mkdir -p $(BUILD_DIR)/daily-sensor-pkg
-	@pip install -r lambdas/daily_sensor/requirements.txt -t $(BUILD_DIR)/daily-sensor-pkg --quiet
-	@cp lambdas/daily_sensor/handler.py $(BUILD_DIR)/daily-sensor-pkg/
-	@cd $(BUILD_DIR)/daily-sensor-pkg && zip -r ../daily-sensor.zip . -x '*/__pycache__/*' '*.pyc' '*/.dist-info/*'
-	@rm -rf $(BUILD_DIR)/daily-sensor-pkg
+	@mkdir -p $(BUILD_DIR)
+	@rm -f $(BUILD_DIR)/daily-sensor.zip
+	@zip -r $(BUILD_DIR)/daily-sensor.zip lambdas/__init__.py lambdas/daily_sensor pipelines -x '*/__pycache__/*' '*.pyc' '*/tests/*'
+	@zipinfo -1 $(BUILD_DIR)/daily-sensor.zip | awk '/(^|\/)tests\// {bad = 1} $$0 ~ /^(lambdas\/daily_sensor\/handler|pipelines\/(scenario|render|timing))\.py$$/ {ok++} END {exit bad || ok != 4}' || \
+		{ echo "$(BUILD_DIR)/daily-sensor.zip must hold its handler and pipelines/ and no tests" >&2; exit 1; }
 	@echo "Built $(BUILD_DIR)/daily-sensor.zip"
 
 build-dashboard:
@@ -153,7 +155,7 @@ clean:
 test:
 	set -o pipefail; $(SRC_TAR) | $(DOCKER_RUN) $(PY_IMAGE) sh -c '$(UNPACK); \
 		pip install -q --root-user-action=ignore boto3==$(BOTO3_VERSION) pytest==$(PYTEST_VERSION) "moto[dynamodb,s3]==$(MOTO_VERSION)"; \
-		python -m pytest -q -p no:cacheprovider bronze_consumer generator pipelines'
+		python -m pytest -q -p no:cacheprovider bronze_consumer generator pipelines lambdas/daily_sensor'
 
 lint:
 	set -o pipefail; $(SRC_TAR) | $(DOCKER_RUN) $(PY_IMAGE) sh -c '$(UNPACK); \
