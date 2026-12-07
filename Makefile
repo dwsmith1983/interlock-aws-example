@@ -22,6 +22,7 @@ PY_IMAGE := python:3.12-slim
 TF_IMAGE := hashicorp/terraform:1.17.2
 RUFF_VERSION := 0.17.6
 PYTEST_VERSION := 9.2.0
+MOTO_VERSION := 5.2.7
 
 # Streams tracked and new files, less tracked files deleted from the working
 # tree, into a throwaway container. Gitignored files (build output,
@@ -145,8 +146,8 @@ clean:
 # The lambdas/dashboard_api tests come back with the dashboard after v0.12.0.
 test:
 	set -o pipefail; $(SRC_TAR) | $(DOCKER_RUN) $(PY_IMAGE) sh -c '$(UNPACK); \
-		pip install -q --root-user-action=ignore boto3 pytest==$(PYTEST_VERSION); \
-		python -m pytest -q -p no:cacheprovider generator pipelines'
+		pip install -q --root-user-action=ignore boto3 pytest==$(PYTEST_VERSION) "moto[dynamodb,s3]==$(MOTO_VERSION)"; \
+		python -m pytest -q -p no:cacheprovider bronze_consumer generator pipelines'
 
 lint:
 	set -o pipefail; $(SRC_TAR) | $(DOCKER_RUN) $(PY_IMAGE) sh -c '$(UNPACK); \
