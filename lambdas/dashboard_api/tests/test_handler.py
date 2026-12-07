@@ -5,18 +5,16 @@ Uses unittest.mock to stub DynamoDB table interactions.
 """
 
 import json
-import time
-import unittest
-from datetime import datetime, timezone, timedelta
-from decimal import Decimal
-from unittest.mock import MagicMock, patch
-
-# Environment must be set before import
 import os
+import unittest
+from datetime import UTC, datetime
+from decimal import Decimal
+from unittest.mock import patch
 
+# Environment must be set before importing the handler.
 os.environ.setdefault("EVENTS_TABLE", "test-interlock-events")
 
-from handler import handler, DecimalEncoder  # noqa: E402
+from handler import DecimalEncoder, handler
 
 
 def _api_event(method, path, qs=None, path_params=None):
@@ -37,7 +35,7 @@ def _body(response):
 # Helpers / fixtures
 # ---------------------------------------------------------------------------
 
-NOW_MS = int(datetime(2026, 3, 4, 12, 0, 0, tzinfo=timezone.utc).timestamp() * 1000)
+NOW_MS = int(datetime(2026, 3, 4, 12, 0, 0, tzinfo=UTC).timestamp() * 1000)
 ONE_HOUR_MS = 3_600_000
 ONE_DAY_MS = 86_400_000
 
@@ -408,7 +406,7 @@ class TestMetrics(unittest.TestCase):
 
 class TestDecimalEncoder(unittest.TestCase):
     def test_decimal_int(self):
-        result = json.dumps({"val": Decimal("42")}, cls=DecimalEncoder)
+        result = json.dumps({"val": Decimal(42)}, cls=DecimalEncoder)
         self.assertEqual(json.loads(result)["val"], 42)
 
     def test_decimal_float(self):
@@ -416,7 +414,7 @@ class TestDecimalEncoder(unittest.TestCase):
         self.assertAlmostEqual(json.loads(result)["val"], 3.14)
 
     def test_nested_decimal(self):
-        data = {"items": [{"ts": Decimal("1709510400000")}]}
+        data = {"items": [{"ts": Decimal(1709510400000)}]}
         result = json.dumps(data, cls=DecimalEncoder)
         parsed = json.loads(result)
         self.assertEqual(parsed["items"][0]["ts"], 1709510400000)

@@ -1,5 +1,5 @@
 import os
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from generator.distribution import floor_to_window
 from generator.generate import generate_and_upload
@@ -12,7 +12,7 @@ def lambda_handler(event: dict, context) -> dict:
     if "window_start" in event:
         window_start = datetime.fromisoformat(event["window_start"])
     else:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         # Generate data for the previous 15-min window so bronze completes
         # after the hour rolls over, giving silver a clean hour boundary.
         window_start = floor_to_window(now - timedelta(minutes=15))

@@ -11,7 +11,7 @@ import logging
 import os
 import random
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import boto3
 
@@ -63,7 +63,7 @@ def lambda_handler(event: dict, context: object) -> dict:
     """Generate and send a batch of transactions to Kinesis."""
     rng = random.Random(_RANDOM_SEED) if _RANDOM_SEED else random.Random()
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     now_iso = now.isoformat()
     is_cob = now.hour == _COB_HOUR
 

@@ -8,6 +8,8 @@ build/
 *.tfstate
 *.tfstate.*
 *.tfvars
+*.tfvars.json
+.env
 *.tfplan
 tfplan
 !terraform.tfvars.example

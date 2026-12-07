@@ -76,6 +76,17 @@ variable "slack_channel_id" {
   default     = ""
 }
 
+variable "alert_email" {
+  description = "Email address subscribed to the critical and high alert topics (empty = no subscription)"
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.alert_email == "" || can(regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$", var.alert_email))
+    error_message = "alert_email must be an email address or empty."
+  }
+}
+
 variable "enable_cmk_encryption" {
   description = "Enable customer-managed KMS encryption for all resources (S3, DynamoDB, CloudWatch Logs). Default: false (uses AWS-managed encryption)."
   type        = bool

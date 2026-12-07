@@ -163,8 +163,7 @@ Each raw file contains up to 100K records (~1.5-3 MB gzipped). Bronze and silver
 - AWS CLI configured
 - Terraform >= 1.5
 - Python 3.12
-- Go 1.24 (for building Interlock Lambdas)
-- Docker (for building the Delta Lake Lambda layer)
+- Docker (`make build-interlock` builds the Interlock Lambdas at `INTERLOCK_REF`; `make test`, `make lint` and `make tf-check` run in containers)
 
 ### Build and Deploy
 
@@ -279,7 +278,6 @@ lambdas/
         requirements.txt
 scripts/
     backfill.sh             # Historical data generation
-    build_interlock.sh      # Build Go Lambda binaries from interlock repo
     build_delta_layer.sh    # Build pyarrow/deltalake Lambda layer via Docker
     gen_towers.py           # One-time tower reference data generator
 deploy/

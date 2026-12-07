@@ -39,6 +39,22 @@ resource "aws_kms_key" "main" {
             "kms:EncryptionContext:aws:logs:arn" = "arn:aws:logs:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:log-group:*"
           }
         }
+      },
+      {
+        # EventBridge delivers to the encrypted alert queue and SNS topics, and
+        # CloudWatch alarms publish to the encrypted critical topic.
+        Sid    = "EventBridgeAndAlarms"
+        Effect = "Allow"
+        Principal = {
+          Service = ["events.amazonaws.com", "cloudwatch.amazonaws.com"]
+        }
+        Action   = ["kms:Decrypt", "kms:GenerateDataKey"]
+        Resource = "*"
+        Condition = {
+          StringEquals = {
+            "aws:SourceAccount" = data.aws_caller_identity.current.account_id
+          }
+        }
       }
     ]
   })
