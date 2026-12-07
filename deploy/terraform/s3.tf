@@ -21,9 +21,23 @@ resource "aws_s3_bucket_lifecycle_configuration" "telecom_data" {
   }
 }
 
+# Each landing file under the generator's raw/ prefixes goes to the consumer's
+# queue (bronze.tf). S3 sends a test message to check the queue when this is
+# set, so it waits for the queue policy and, with the customer key, the key.
 resource "aws_s3_bucket_notification" "telecom_data" {
-  bucket      = aws_s3_bucket.telecom_data.id
-  eventbridge = true
+  bucket = aws_s3_bucket.telecom_data.id
+
+  dynamic "queue" {
+    for_each = ["raw/cdr/", "raw/partner/", "raw/banking/"]
+    content {
+      queue_arn     = aws_sqs_queue.landing.arn
+      events        = ["s3:ObjectCreated:*"]
+      filter_prefix = queue.value
+      filter_suffix = ".json"
+    }
+  }
+
+  depends_on = [aws_sqs_queue_policy.landing, aws_kms_key.main]
 }
 
 resource "aws_s3_bucket_public_access_block" "telecom_data" {

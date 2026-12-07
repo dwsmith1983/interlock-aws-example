@@ -55,6 +55,19 @@ resource "aws_kms_key" "main" {
             "aws:SourceAccount" = data.aws_caller_identity.current.account_id
           }
         }
+      },
+      {
+        # S3 sends the data bucket's notifications to the encrypted landing
+        # queue. SQS lists S3 among the senders that pass aws:SourceArn.
+        Sid       = "DataBucketNotifications"
+        Effect    = "Allow"
+        Principal = { Service = "s3.amazonaws.com" }
+        Action    = ["kms:Decrypt", "kms:GenerateDataKey"]
+        Resource  = "*"
+        Condition = {
+          ArnEquals    = { "aws:SourceArn" = aws_s3_bucket.telecom_data.arn }
+          StringEquals = { "aws:SourceAccount" = data.aws_caller_identity.current.account_id }
+        }
       }
     ]
   })

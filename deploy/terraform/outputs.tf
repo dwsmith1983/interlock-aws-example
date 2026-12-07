@@ -23,6 +23,11 @@ output "bronze_function_name" {
   value       = aws_lambda_function.bronze_consumer.function_name
 }
 
+output "landing_dlq_url" {
+  description = "URL of the DLQ for landing files the bronze consumer could not write"
+  value       = aws_sqs_queue.landing_dlq.url
+}
+
 output "interlock_control_table" {
   description = "Name of the Interlock control DynamoDB table"
   value       = module.interlock.control_table_name

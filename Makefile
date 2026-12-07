@@ -23,6 +23,7 @@ TF_IMAGE := hashicorp/terraform:1.17.2
 RUFF_VERSION := 0.17.6
 PYTEST_VERSION := 9.2.0
 MOTO_VERSION := 5.2.7
+BOTO3_VERSION := 1.44.19
 
 # Streams tracked and new files, less tracked files deleted from the working
 # tree, into a throwaway container. Gitignored files (build output,
@@ -58,10 +59,15 @@ build-generator:
 	@zip -r $(BUILD_DIR)/feed-generator.zip $(GENERATOR_DIR) pipelines -x '*/__pycache__/*' '*.pyc' '*/tests/*'
 	@echo "Built $(BUILD_DIR)/feed-generator.zip"
 
+# The consumer imports pipelines/ at init, so it goes into the zip; a stale
+# zip is removed first, since zip -r only adds to one.
 build-bronze:
 	@echo "Packaging bronze-consumer Lambda..."
 	@mkdir -p $(BUILD_DIR)
-	@zip -r $(BUILD_DIR)/bronze-consumer.zip $(BRONZE_DIR) -x '$(BRONZE_DIR)/__pycache__/*' '*.pyc'
+	@rm -f $(BUILD_DIR)/bronze-consumer.zip
+	@zip -r $(BUILD_DIR)/bronze-consumer.zip $(BRONZE_DIR) pipelines -x '*/__pycache__/*' '*.pyc' '*/tests/*'
+	@zipinfo -1 $(BUILD_DIR)/bronze-consumer.zip | awk '/(^|\/)tests\// {bad = 1} $$0 ~ /^pipelines\/(render|timing)\.py$$/ {ok++} END {exit bad || ok != 2}' || \
+		{ echo "$(BUILD_DIR)/bronze-consumer.zip must hold pipelines/render.py and timing.py and no tests" >&2; exit 1; }
 	@echo "Built $(BUILD_DIR)/bronze-consumer.zip"
 
 # Builds the six handlers with interlock's own deploy/build.sh at INTERLOCK_REF.
@@ -146,7 +152,7 @@ clean:
 # The lambdas/dashboard_api tests come back with the dashboard after v0.12.0.
 test:
 	set -o pipefail; $(SRC_TAR) | $(DOCKER_RUN) $(PY_IMAGE) sh -c '$(UNPACK); \
-		pip install -q --root-user-action=ignore boto3 pytest==$(PYTEST_VERSION) "moto[dynamodb,s3]==$(MOTO_VERSION)"; \
+		pip install -q --root-user-action=ignore boto3==$(BOTO3_VERSION) pytest==$(PYTEST_VERSION) "moto[dynamodb,s3]==$(MOTO_VERSION)"; \
 		python -m pytest -q -p no:cacheprovider bronze_consumer generator pipelines'
 
 lint:
