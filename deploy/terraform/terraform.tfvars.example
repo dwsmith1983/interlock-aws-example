@@ -20,11 +20,10 @@ enable_cmk_encryption = false
 # Optional tuning, shown with the defaults.
 # log_retention_days  = 7
 # data_retention_days = 7
-# cdr_daily_target    = 100000000
 # generator_memory_mb = 256
 # generator_timeout_s = 60
-# bronze_memory_mb    = 2048
-# bronze_timeout_s    = 300
+# bronze_memory_mb    = 256
+# bronze_timeout_s    = 30
 # tags = {
 #   Project   = "interlock-aws-example"
 #   ManagedBy = "terraform"

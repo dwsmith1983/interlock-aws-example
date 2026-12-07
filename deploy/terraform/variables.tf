@@ -32,12 +32,6 @@ variable "generator_timeout_s" {
   default     = 60
 }
 
-variable "cdr_daily_target" {
-  description = "Daily target record count for the CDR stream"
-  type        = number
-  default     = 100000000
-}
-
 variable "data_retention_days" {
   description = "Number of days to retain generated data in S3"
   type        = number
@@ -50,17 +44,24 @@ variable "log_retention_days" {
   default     = 7
 }
 
-# Bronze consumer
+# Bronze consumer: a batch of up to 10 small JSON files, one S3 read and one
+# or two DynamoDB writes each.
 variable "bronze_memory_mb" {
   description = "Memory allocation for the bronze consumer Lambda in MB"
   type        = number
-  default     = 2048
+  default     = 256
 }
 
+# The landing queue's visibility timeout is 6 times this (bronze.tf).
 variable "bronze_timeout_s" {
   description = "Timeout for the bronze consumer Lambda in seconds"
   type        = number
-  default     = 300
+  default     = 30
+
+  validation {
+    condition     = var.bronze_timeout_s <= 60
+    error_message = "bronze_timeout_s must be at most 60. The landing queue's visibility timeout is 6 times it and a failed file is retried for about an hour (bronze.tf), so a longer timeout leaves an early daily straggler too few retries before the DLQ."
+  }
 }
 
 # Alerting

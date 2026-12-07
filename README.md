@@ -227,7 +227,6 @@ Costs depend heavily on data volume. Glue is the primary cost driver.
 | **Total** | | **$65-330** |
 
 **Reducing costs:**
-- Lower `cdr_daily_target` / `seq_daily_target` in `variables.tf` — Glue jobs finish faster
 - Reduce `glue_hourly_workers` from 2 to 1
 - Stop EventBridge schedules when not testing (`make restart-schedules` to resume)
 - At minimum scale (~1M records/day), expect ~$30-50/month
