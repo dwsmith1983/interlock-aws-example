@@ -50,6 +50,9 @@ Three templates run once per feed (`tyo`, `sin`, `lon`, `nyc`, `lax`, each in it
 `make render` writes them and the mapping file into `build/rendered/` from `pipelines/render.py`, with
 every time from `pipelines/timing.py`; `make tf-check` loads them with interlock's own config checks.
 Templates: `silver-cdr-hour-<feed>` and `silver-cdr-day-<feed>` (level high), `banking-close-<feed>` (critical).
+`pipelines/scenario.py` decides which scenario each feed plays per run key and when its data lands. It does not
+cover DST changes: for London, New York and Los Angeles it refuses the day of a clock change (23 or 25 hours) and
+the day before it, whose plans reach into the change day. The next change is in March 2027.
 
 Silver pipelines are fully event-driven — no cron schedules. The bronze consumer writes per-period sensor records to DynamoDB (one row per hour, one per day). When a sensor satisfies the trigger condition, the stream-router starts a Step Functions execution for that period.
 

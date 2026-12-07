@@ -33,3 +33,11 @@ def test_late_lands_after_completion_and_inside_the_watch_window(name):
 def test_daily_cdr_waits_for_the_last_hourly_rollup():
     hour, day = TIMINGS["silver-cdr-hour"], TIMINGS["silver-cdr-day"]
     assert timedelta(hours=23) + hour.on_time <= day.on_time
+
+
+def test_daily_cdr_evaluation_outlasts_the_slow_partner_file_and_the_cutoff():
+    hour, day = TIMINGS["silver-cdr-hour"], TIMINGS["silver-cdr-day"]
+    # The evaluation starts once hour 23 completes, no earlier than its on-time arrival.
+    end = timedelta(hours=23) + hour.on_time + day.evaluation_window
+    assert day.slow + MARGIN <= end
+    assert day.cutoff + MARGIN <= end
