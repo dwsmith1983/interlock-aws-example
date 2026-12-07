@@ -64,6 +64,10 @@ TRACKED_EVENTS = frozenset(e for events in EXPECTED_EVENTS.values() for e in eve
 RUN_KEY_RE = re.compile(r"([0-9]{4}-[0-9]{2}-[0-9]{2})(?:T([0-9]{2}))?")
 
 
+class DstChange(ValueError):
+    """A run date on, or the day before, a 23 or 25 hour day in the feed's zone."""
+
+
 @dataclass(frozen=True)
 class Delivery:
     """One sensor write, made exactly once. Interlock treats any repeat of a
@@ -155,8 +159,8 @@ def _zone(feed: str) -> str:
 def _check_dst(feed: str, day: date) -> None:
     for d in (day, day + timedelta(1)):
         if (n := hours_in_day(feed, d)) != 24:
-            raise ValueError(f"{feed} ({FEEDS[feed]}) has {n} hours on {d}: the scenario plan "
-                             f"does not cover DST changes, so {day} has no plan")
+            raise DstChange(f"{feed} ({FEEDS[feed]}) has {n} hours on {d}: the scenario plan "
+                            f"does not cover DST changes, so {day} has no plan")
 
 
 def _parse(template: str, feed: str, run_key: str) -> tuple[date, int | None]:

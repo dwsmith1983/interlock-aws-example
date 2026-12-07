@@ -9,13 +9,13 @@ output "telecom_data_bucket_arn" {
 }
 
 output "generator_function_name" {
-  description = "Name of the telecom generator Lambda function"
-  value       = aws_lambda_function.telecom_generator.function_name
+  description = "Name of the feed generator Lambda function"
+  value       = aws_lambda_function.feed_generator.function_name
 }
 
 output "generator_function_arn" {
-  description = "ARN of the telecom generator Lambda function"
-  value       = aws_lambda_function.telecom_generator.arn
+  description = "ARN of the feed generator Lambda function"
+  value       = aws_lambda_function.feed_generator.arn
 }
 
 output "bronze_function_name" {

@@ -1,4 +1,4 @@
-.PHONY: build-generator build-bronze build-interlock build-dashboard-api build-daily-sensor build-dashboard build-banking-generator build-banking-consumer build-banking-aggregator build-banking build-all tf-init tf-apply tf-destroy clean deploy restart-schedules test lint tf-check check-interlock-ref check-interlock-build render check-configs
+.PHONY: build-generator build-bronze build-interlock build-dashboard-api build-daily-sensor build-dashboard build-banking-consumer build-banking-aggregator build-banking build-all tf-init tf-apply tf-destroy clean deploy restart-schedules test lint tf-check check-interlock-ref check-interlock-build render check-configs
 
 SHELL := bash
 
@@ -49,11 +49,13 @@ check-interlock-build:
 	@[[ "$$(cat $(BUILD_DIR)/interlock/.ref 2>/dev/null)" == "$(INTERLOCK_REF)" ]] || \
 		{ echo "$(BUILD_DIR)/interlock was not built at INTERLOCK_REF $(INTERLOCK_REF): run make build-interlock" >&2; exit 1; }
 
+# The generator reads the scenario plan, so pipelines/ goes into the zip too.
 build-generator:
-	@echo "Packaging telecom-generator Lambda..."
+	@echo "Packaging feed-generator Lambda..."
 	@mkdir -p $(BUILD_DIR)
-	@zip -r $(BUILD_DIR)/telecom-generator.zip $(GENERATOR_DIR) -x '$(GENERATOR_DIR)/__pycache__/*' '*.pyc'
-	@echo "Built $(BUILD_DIR)/telecom-generator.zip"
+	@rm -f $(BUILD_DIR)/feed-generator.zip
+	@zip -r $(BUILD_DIR)/feed-generator.zip $(GENERATOR_DIR) pipelines -x '*/__pycache__/*' '*.pyc' '*/tests/*'
+	@echo "Built $(BUILD_DIR)/feed-generator.zip"
 
 build-bronze:
 	@echo "Packaging bronze-consumer Lambda..."
@@ -98,13 +100,6 @@ build-dashboard:
 	@echo "Dashboard built in dashboard/dist/"
 
 # Banking pipeline build targets
-build-banking-generator:
-	@echo "Packaging banking-generator Lambda..."
-	@mkdir -p $(BUILD_DIR)/banking-generator-pkg
-	@cp banking/generator/handler.py $(BUILD_DIR)/banking-generator-pkg/
-	@cd $(BUILD_DIR)/banking-generator-pkg && zip -r ../banking-generator.zip . -x "__pycache__/*" "*.pyc"
-	@echo "  -> $(BUILD_DIR)/banking-generator.zip"
-
 build-banking-consumer:
 	@echo "Packaging banking-consumer Lambda..."
 	@mkdir -p $(BUILD_DIR)/banking-consumer-pkg
@@ -119,7 +114,7 @@ build-banking-aggregator:
 	@cd $(BUILD_DIR)/banking-aggregator-pkg && zip -r ../banking-aggregator.zip . -x "__pycache__/*" "*.pyc"
 	@echo "  -> $(BUILD_DIR)/banking-aggregator.zip"
 
-build-banking: build-banking-generator build-banking-consumer build-banking-aggregator
+build-banking: build-banking-consumer build-banking-aggregator
 	@echo "Banking pipeline Lambda packages built."
 
 build-all: build-generator build-bronze build-interlock build-daily-sensor build-banking
@@ -136,9 +131,9 @@ tf-destroy:
 
 restart-schedules:
 	@echo "Cycling EventBridge schedules..."
-	@aws events disable-rule --name $(ENVIRONMENT)-telecom-cdr-schedule --region $(AWS_REGION)
+	@aws events disable-rule --name $(ENVIRONMENT)-feed-generator-schedule --region $(AWS_REGION)
 	@sleep 2
-	@aws events enable-rule --name $(ENVIRONMENT)-telecom-cdr-schedule --region $(AWS_REGION)
+	@aws events enable-rule --name $(ENVIRONMENT)-feed-generator-schedule --region $(AWS_REGION)
 	@echo "EventBridge schedules restarted"
 
 deploy: tf-apply restart-schedules
