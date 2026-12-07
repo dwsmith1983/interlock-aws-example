@@ -14,7 +14,7 @@ _CDR_DAILY_TARGET = int(os.environ.get("CDR_DAILY_TARGET", "100000000"))
 
 
 def _traffic_weight(hour: float) -> float:
-    """Bimodal traffic distribution matching generator/distribution.py."""
+    """Bimodal traffic distribution: relative record volume by hour of day."""
     return (
         0.10
         + 0.70 * math.exp(-((hour - 10) ** 2) / 18)

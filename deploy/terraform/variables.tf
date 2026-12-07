@@ -22,13 +22,14 @@ variable "tags" {
 variable "generator_memory_mb" {
   description = "Memory allocation for the generator Lambda in MB"
   type        = number
-  default     = 3008
+  default     = 256
 }
 
+# Well under the five-minute slot, so a slow run ends before the next starts.
 variable "generator_timeout_s" {
   description = "Timeout for the generator Lambda in seconds"
   type        = number
-  default     = 900
+  default     = 60
 }
 
 variable "cdr_daily_target" {

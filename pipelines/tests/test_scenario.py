@@ -9,6 +9,7 @@ from pipelines.scenario import (
     EXPECTED_EVENTS,
     SCENARIOS,
     TRACKED_EVENTS,
+    DstChange,
     deliveries,
     expected_events,
     fail_once_marker,
@@ -193,10 +194,10 @@ def test_hours_in_day_follow_the_zone(feed, day, hours):
     ("nyc", date(2027, 3, 14)), ("nyc", date(2027, 3, 13)), ("lon", date(2026, 10, 25)), ("lon", date(2026, 10, 24)),
 ])
 def test_a_dst_change_raises_instead_of_guessing(template, feed, day):
-    with pytest.raises(ValueError, match="DST"):
+    with pytest.raises(DstChange, match="DST"):
         run_keys(template, feed, day)
     key = f"{day}T05" if template == "silver-cdr-hour" else day.isoformat()
-    with pytest.raises(ValueError, match="DST"):
+    with pytest.raises(DstChange, match="DST"):
         scenario(template, feed, key)
     scenario(template, "tyo", key)  # Tokyo keeps its clock
 

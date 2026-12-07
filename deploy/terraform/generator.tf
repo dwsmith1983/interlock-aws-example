@@ -1,13 +1,15 @@
-resource "aws_lambda_function" "telecom_generator" {
-  function_name    = "${var.environment}-telecom-generator"
+# Feed generator: every five minutes, writes the telecom and banking files the
+# scenario plan has due to the landing prefix, each once (conditional puts).
+resource "aws_lambda_function" "feed_generator" {
+  function_name    = "${var.environment}-feed-generator"
   runtime          = "python3.12"
   architectures    = ["arm64"]
   handler          = "generator.handler.lambda_handler"
   memory_size      = var.generator_memory_mb
   timeout          = var.generator_timeout_s
-  filename         = "${path.module}/../../build/telecom-generator.zip"
-  source_code_hash = filebase64sha256("${path.module}/../../build/telecom-generator.zip")
-  role             = aws_iam_role.telecom_generator.arn
+  filename         = "${path.module}/../../build/feed-generator.zip"
+  source_code_hash = filebase64sha256("${path.module}/../../build/feed-generator.zip")
+  role             = aws_iam_role.feed_generator.arn
 
   environment {
     variables = {
@@ -16,8 +18,8 @@ resource "aws_lambda_function" "telecom_generator" {
   }
 }
 
-resource "aws_iam_role" "telecom_generator" {
-  name = "${var.environment}-telecom-generator-role"
+resource "aws_iam_role" "feed_generator" {
+  name = "${var.environment}-feed-generator-role"
 
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
@@ -33,9 +35,10 @@ resource "aws_iam_role" "telecom_generator" {
   })
 }
 
-resource "aws_iam_role_policy" "telecom_generator_s3" {
-  name = "s3-put"
-  role = aws_iam_role.telecom_generator.id
+# A conditional put (IfNoneMatch) needs nothing beyond s3:PutObject.
+resource "aws_iam_role_policy" "feed_generator_s3" {
+  name = "s3-put-landing"
+  role = aws_iam_role.feed_generator.id
 
   policy = jsonencode({
     Version = "2012-10-17"
@@ -43,80 +46,89 @@ resource "aws_iam_role_policy" "telecom_generator_s3" {
       {
         Action   = "s3:PutObject"
         Effect   = "Allow"
-        Resource = "${aws_s3_bucket.telecom_data.arn}/*"
+        Resource = "${aws_s3_bucket.telecom_data.arn}/raw/*"
       }
     ]
   })
 }
 
-resource "aws_iam_role_policy" "telecom_generator_logs" {
+resource "aws_iam_role_policy" "feed_generator_logs" {
   name = "cloudwatch-logs"
-  role = aws_iam_role.telecom_generator.id
+  role = aws_iam_role.feed_generator.id
 
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [
       {
         Action = [
-          "logs:CreateLogGroup",
           "logs:CreateLogStream",
           "logs:PutLogEvents"
         ]
-        Effect = "Allow"
-        Resource = [
-          aws_cloudwatch_log_group.telecom_generator.arn,
-          "${aws_cloudwatch_log_group.telecom_generator.arn}:*"
-        ]
+        Effect   = "Allow"
+        Resource = "${aws_cloudwatch_log_group.feed_generator.arn}:*"
       }
     ]
   })
 }
 
-resource "aws_cloudwatch_log_group" "telecom_generator" {
-  name              = "/aws/lambda/${var.environment}-telecom-generator"
+resource "aws_cloudwatch_log_group" "feed_generator" {
+  name              = "/aws/lambda/${var.environment}-feed-generator"
   retention_in_days = var.log_retention_days
   kms_key_id        = local.kms_key_arn
 }
 
-resource "aws_cloudwatch_event_rule" "cdr" {
-  name                = "${var.environment}-telecom-cdr-schedule"
-  schedule_expression = "cron(0/15 * * * ? *)"
+resource "aws_cloudwatch_event_rule" "feed_generator" {
+  name                = "${var.environment}-feed-generator-schedule"
+  schedule_expression = "cron(0/5 * * * ? *)"
 }
 
-resource "aws_cloudwatch_event_target" "cdr" {
-  rule = aws_cloudwatch_event_rule.cdr.name
-  arn  = aws_lambda_function.telecom_generator.arn
+# No input: the handler reads the slot from the scheduled event's time, which
+# a retry keeps. With these limits a slot's run starts at most about 1 minute
+# after its scheduled time (Lambda drops a queued event older than 60 s; a
+# slow EventBridge delivery, capped at 60 s, can add up to a minute more) and
+# ends within the 60 s timeout. A lost slot is made up by the next slot's
+# catch-up, so a delivery lands at most 7 to 8 minutes late, inside the 10
+# minute margin of the scenario timings.
+resource "aws_cloudwatch_event_target" "feed_generator" {
+  rule = aws_cloudwatch_event_rule.feed_generator.name
+  arn  = aws_lambda_function.feed_generator.arn
 
-  input = jsonencode({
-    stream       = "cdr"
-    daily_target = var.cdr_daily_target
-  })
+  retry_policy {
+    maximum_event_age_in_seconds = 60
+    maximum_retry_attempts       = 2
+  }
 }
 
-resource "aws_lambda_permission" "cdr" {
-  statement_id  = "AllowEventBridgeCDR"
+resource "aws_lambda_function_event_invoke_config" "feed_generator" {
+  function_name                = aws_lambda_function.feed_generator.function_name
+  maximum_event_age_in_seconds = 60
+  maximum_retry_attempts       = 1
+}
+
+resource "aws_lambda_permission" "feed_generator" {
+  statement_id  = "AllowEventBridgeSchedule"
   action        = "lambda:InvokeFunction"
-  function_name = aws_lambda_function.telecom_generator.function_name
+  function_name = aws_lambda_function.feed_generator.function_name
   principal     = "events.amazonaws.com"
-  source_arn    = aws_cloudwatch_event_rule.cdr.arn
+  source_arn    = aws_cloudwatch_event_rule.feed_generator.arn
 }
 
-resource "aws_iam_role_policy" "telecom_generator_kms" {
+# With the customer key on the bucket, S3 asks KMS for a data key per put.
+resource "aws_iam_role_policy" "feed_generator_kms" {
   count = var.enable_cmk_encryption ? 1 : 0
-  name  = "kms-access"
-  role  = aws_iam_role.telecom_generator.id
+  name  = "kms-put"
+  role  = aws_iam_role.feed_generator.id
 
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [
       {
-        Action = [
-          "kms:Decrypt",
-          "kms:GenerateDataKey",
-          "kms:DescribeKey"
-        ]
+        Action   = "kms:GenerateDataKey"
         Effect   = "Allow"
         Resource = [local.kms_key_arn]
+        Condition = {
+          StringEquals = { "kms:ViaService" = "s3.${var.aws_region}.amazonaws.com" }
+        }
       }
     ]
   })
