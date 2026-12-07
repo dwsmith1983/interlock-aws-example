@@ -13,7 +13,7 @@ import sys
 from datetime import timedelta
 from pathlib import Path
 
-from pipelines.timing import FEEDS, TIMINGS, Timing
+from pipelines.timing import FEEDS, MAX_LANDING_LAG, TIMINGS, Timing
 
 # The Terraform environment: it prefixes the rollup function names.
 ENVIRONMENT_RE = re.compile(r"[a-z][a-z0-9-]*")
@@ -41,7 +41,9 @@ TEMPLATES = {
     "banking-close": {
         "description": "Close of business rollup", "function": "banking-rollup", "criticality": "critical",
         "trigger": _rule("cob_status", "equals", "complete", True),
-        "rules": [_rule("consumer_lag", "lte", "lag_seconds", 300)],
+        # lag_seconds is how late the file landed in S3 against its plan, not
+        # the consumer's own delay, so an SQS retry does not add to it.
+        "rules": [_rule("consumer_lag", "lte", "lag_seconds", MAX_LANDING_LAG // timedelta(seconds=1))],
     },
 }
 

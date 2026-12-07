@@ -1,35 +1,53 @@
+"""Feed consumer: S3 notifies one SQS queue of each landing file, and this
+Lambda writes the file's interlock sensor row (sensor.py). A failed message
+goes back in batchItemFailures, so SQS retries only it, then its DLQ.
+"""
+import json
 import logging
-import re
+import os
+from collections.abc import Callable
+from datetime import UTC, datetime
+from functools import cache
+from urllib.parse import unquote_plus
 
-from bronze_consumer.s3_reader import read_jsonl_gz
-from bronze_consumer.sensor import update_hourly_sensor
+import boto3
+
+from bronze_consumer.sensor import NotPassingYet, check_body, route, write
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
 
-_PARTITION_RE = re.compile(r"par_day=(\d{8})/par_hour=(\d{2})")
+
+@cache
+def _clients():
+    return boto3.client("s3"), boto3.resource("dynamodb").Table(os.environ["INTERLOCK_CONTROL_TABLE"])
 
 
-def lambda_handler(event: dict, context) -> dict:
-    """Count the records in a new raw CDR file (an S3 Object Created event) and update the hourly sensor."""
-    bucket = event["detail"]["bucket"]["name"]
-    key = event["detail"]["object"]["key"]
+def lambda_handler(event: dict, context: object) -> dict:
+    s3, table = _clients()
+    return handle(event, s3, table, lambda: datetime.now(UTC))
 
-    if not key.startswith("cdr/") or not key.endswith(".jsonl.gz"):
-        logger.info("Skipping %s", key)
-        return {"processed": 0}
 
-    # Extract par_day/par_hour from S3 key (authoritative source)
-    m = _PARTITION_RE.search(key)
-    if not m:
-        logger.warning("Cannot extract partition from key: %s", key)
-        return {"processed": 0}
-    par_day, par_hour = m.group(1), m.group(2)
+def handle(event: dict, s3, table, clock: Callable[[], datetime]) -> dict:
+    failures = []
+    for message in event["Records"]:
+        try:
+            # S3's test event, sent when the notification is set up, has no Records.
+            for record in json.loads(message["body"]).get("Records", []):
+                _consume(record, s3, table, clock)
+        except NotPassingYet as err:  # expected while a straggler beats its complete file
+            logger.warning("message %s: %s; SQS delivers it again", message["messageId"], err)
+            failures.append({"itemIdentifier": message["messageId"]})
+        except Exception:
+            logger.exception("message %s failed; SQS delivers it again", message["messageId"])
+            failures.append({"itemIdentifier": message["messageId"]})
+    return {"batchItemFailures": failures}
 
-    records = read_jsonl_gz(bucket, key)
-    if not records:
-        logger.info("No records in %s", key)
-        return {"processed": 0}
-    logger.info("Read %d records from s3://%s/%s", len(records), bucket, key)
-    update_hourly_sensor("cdr", par_day, par_hour, len(records))
-    return {"processed": 1}
+
+def _consume(record: dict, s3, table, clock: Callable[[], datetime]) -> None:
+    key = unquote_plus(record["s3"]["object"]["key"])  # S3 sends keys URL-encoded
+    row = route(key)
+    body = json.loads(s3.get_object(Bucket=record["s3"]["bucket"]["name"], Key=key)["Body"].read())
+    check_body(row, body)
+    wrote = write(table, row, body, datetime.fromisoformat(record["eventTime"]), clock())
+    logger.info("%s: %s %s", key, "wrote" if wrote else "already written, skipped", row.sensor)

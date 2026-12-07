@@ -59,7 +59,7 @@ EXPECTED = {
     "banking-close-nyc": (
         {"timezone": "America/New_York", "trigger": {**COB_TRIGGER, "cutoff": "19:00"}},
         {"deadline": "18:00", "expectedDuration": "15m", "timezone": "America/New_York"},
-        [COB_TRIGGER, {"key": "consumer_lag", "check": "lte", "field": "lag_seconds", "value": 300}],
+        [COB_TRIGGER, {"key": "consumer_lag", "check": "lte", "field": "lag_seconds", "value": 600}],
         "3h", "dev-banking-rollup",
     ),
 }

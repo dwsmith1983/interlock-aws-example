@@ -16,6 +16,11 @@ from datetime import timedelta
 FEEDS = {"tyo": "Asia/Tokyo", "sin": "Asia/Singapore", "lon": "Europe/London",
          "nyc": "America/New_York", "lax": "America/Los_Angeles"}
 
+# How late a banking file may land against its plan (the consumer_lag rule).
+# The generator makes up a lost slot about 8 minutes late (generator.tf);
+# this is the 10 minute margin the scenario timings keep.
+MAX_LANDING_LAG = timedelta(minutes=10)
+
 
 @dataclass(frozen=True)
 class Timing:

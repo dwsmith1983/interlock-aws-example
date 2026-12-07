@@ -14,7 +14,7 @@ from botocore.stub import ANY, Stubber
 from generator import handler
 from generator.handler import CATCH_UP, SLOT, lambda_handler, run
 from pipelines.scenario import SCENARIOS, deliveries, run_keys, scenario
-from pipelines.timing import FEEDS, TIMINGS
+from pipelines.timing import FEEDS, MAX_LANDING_LAG, TIMINGS
 
 BUCKET = "landing"
 DAY = date(2026, 12, 8)  # no feed changes its clocks before March 2027
@@ -215,3 +215,10 @@ def test_handler_puts_conditionally_and_counts_precondition_failed_as_written(mo
         result = lambda_handler({"time": "2026-12-08T06:05:00Z"}, None)
         stub.assert_no_pending_responses()
     assert result == {"written": due[:1], "already": len(due) - 1}
+
+
+def test_a_made_up_slot_lands_inside_the_landing_lag_limit():
+    # generator.tf: the next slot's run starts at most 60 s (Lambda event age)
+    # plus 60 s (EventBridge retries) late and ends within its 60 s timeout.
+    worst = SLOT + timedelta(seconds=60 + 60 + 60)
+    assert worst < MAX_LANDING_LAG
