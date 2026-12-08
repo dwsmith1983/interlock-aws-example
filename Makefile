@@ -1,4 +1,4 @@
-.PHONY: build-generator build-bronze build-interlock build-dashboard-api build-daily-sensor build-dashboard build-banking-consumer build-banking-aggregator build-banking build-all tf-init tf-apply tf-destroy clean deploy restart-schedules test lint tf-check check-interlock-ref check-interlock-build render check-configs
+.PHONY: build-generator build-bronze build-interlock build-dashboard-api build-daily-sensor build-run-calendar build-dashboard build-banking-consumer build-banking-aggregator build-banking build-all tf-init tf-apply tf-destroy clean deploy restart-schedules test lint tf-check check-interlock-ref check-interlock-build render check-configs
 
 SHELL := bash
 
@@ -103,6 +103,16 @@ build-daily-sensor:
 		{ echo "$(BUILD_DIR)/daily-sensor.zip must hold its handler and pipelines/ and no tests" >&2; exit 1; }
 	@echo "Built $(BUILD_DIR)/daily-sensor.zip"
 
+# The run calendar imports pipelines/ too, packed the same way.
+build-run-calendar:
+	@echo "Packaging run-calendar Lambda..."
+	@mkdir -p $(BUILD_DIR)
+	@rm -f $(BUILD_DIR)/run-calendar.zip
+	@zip -r $(BUILD_DIR)/run-calendar.zip lambdas/__init__.py lambdas/run_calendar pipelines -x '*/__pycache__/*' '*.pyc' '*/tests/*'
+	@zipinfo -1 $(BUILD_DIR)/run-calendar.zip | awk '/(^|\/)tests\// {bad = 1} $$0 ~ /^(lambdas\/run_calendar\/handler|pipelines\/(scenario|render|timing))\.py$$/ {ok++} END {exit bad || ok != 4}' || \
+		{ echo "$(BUILD_DIR)/run-calendar.zip must hold its handler and pipelines/ and no tests" >&2; exit 1; }
+	@echo "Built $(BUILD_DIR)/run-calendar.zip"
+
 build-dashboard:
 	@echo "Building dashboard static site..."
 	@cd dashboard && npm run build
@@ -126,7 +136,7 @@ build-banking-aggregator:
 build-banking: build-banking-consumer build-banking-aggregator
 	@echo "Banking pipeline Lambda packages built."
 
-build-all: build-generator build-bronze build-interlock build-daily-sensor build-banking
+build-all: build-generator build-bronze build-interlock build-daily-sensor build-run-calendar build-banking
 	@echo "All build artifacts ready in $(BUILD_DIR)/"
 
 tf-init:
@@ -138,11 +148,14 @@ tf-apply: check-interlock-build check-configs
 tf-destroy:
 	cd $(DEPLOY_DIR) && terraform destroy
 
+# The rate() rules: the generator and the run calendar's two jobs (run_calendar.tf).
+SCHEDULE_RULES := feed-generator-schedule run-calendar-runs run-calendar-stops
+
 restart-schedules:
 	@echo "Cycling EventBridge schedules..."
-	@aws events disable-rule --name $(ENVIRONMENT)-feed-generator-schedule --region $(AWS_REGION)
-	@sleep 2
-	@aws events enable-rule --name $(ENVIRONMENT)-feed-generator-schedule --region $(AWS_REGION)
+	@for rule in $(SCHEDULE_RULES); do \
+		aws events disable-rule --name $(ENVIRONMENT)-$$rule --region $(AWS_REGION) && sleep 2 && \
+		aws events enable-rule --name $(ENVIRONMENT)-$$rule --region $(AWS_REGION) || exit 1; done
 	@echo "EventBridge schedules restarted"
 
 deploy: tf-apply restart-schedules
@@ -155,7 +168,7 @@ clean:
 test:
 	set -o pipefail; $(SRC_TAR) | $(DOCKER_RUN) $(PY_IMAGE) sh -c '$(UNPACK); \
 		pip install -q --root-user-action=ignore boto3==$(BOTO3_VERSION) pytest==$(PYTEST_VERSION) "moto[dynamodb,s3]==$(MOTO_VERSION)"; \
-		python -m pytest -q -p no:cacheprovider bronze_consumer generator pipelines lambdas/daily_sensor'
+		python -m pytest -q -p no:cacheprovider bronze_consumer generator pipelines lambdas/daily_sensor lambdas/run_calendar'
 
 lint:
 	set -o pipefail; $(SRC_TAR) | $(DOCKER_RUN) $(PY_IMAGE) sh -c '$(UNPACK); \
