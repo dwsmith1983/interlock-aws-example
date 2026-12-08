@@ -10,6 +10,7 @@ from pipelines.scenario import (
     SCENARIOS,
     TRACKED_EVENTS,
     DstChange,
+    cutoff_at,
     deliveries,
     expected_events,
     fail_once_marker,
@@ -234,3 +235,12 @@ def test_deliveries_sit_on_the_five_minute_grid():
             for key in keys(template, feed):
                 for d in deliveries(template, feed, key):
                     assert d.at.minute % 5 == 0 and d.at.second == 0 and d.at.microsecond == 0
+
+
+@pytest.mark.parametrize("template, feed, run_key, want", [
+    ("silver-cdr-day", "lon", "2026-12-08", "2026-12-09T03:00:00+00:00"),
+    ("silver-cdr-hour", "lon", "2026-12-08T23", "2026-12-09T00:50:00+00:00"),
+    ("banking-close", "tyo", "2026-12-08", "2026-12-08T19:00:00+09:00"),
+])
+def test_cutoff_at_is_the_cutoff_in_the_feeds_zone(template, feed, run_key, want):
+    assert cutoff_at(template, feed, run_key).isoformat() == want

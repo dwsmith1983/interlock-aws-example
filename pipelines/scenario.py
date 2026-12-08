@@ -138,6 +138,12 @@ def expected_events(template: str, feed: str, run_key: str) -> tuple[str, ...]:
     return EXPECTED_EVENTS[scenario(template, feed, run_key)]
 
 
+def cutoff_at(template: str, feed: str, run_key: str) -> datetime:
+    """When the run key's cutoff passes, in the feed's zone."""
+    day, hour = _parse(template, feed, run_key)
+    return (datetime.combine(day, time(hour or 0)) + TIMINGS[template].cutoff).replace(tzinfo=ZoneInfo(FEEDS[feed]))
+
+
 def fail_once_marker(template: str, feed: str, run_key: str) -> str | None:
     """The marker a rollup writes before failing its first attempt, keyed on the
     full run key so each fail-once hour fails once; None when the job succeeds."""
