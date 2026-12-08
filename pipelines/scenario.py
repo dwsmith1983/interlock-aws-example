@@ -49,9 +49,8 @@ EXPECTED_EVENTS = {
     # The scheduled breach, then the verdict when the run ends after it.
     "slow": ("SLA_WARNING", "SLA_BREACH", "JOB_COMPLETED", "SLA_BREACH"),
     "never": ("SLA_WARNING", "SLA_BREACH", "SENSOR_DEADLINE_EXPIRED"),
-    # Needs the Interlock fix that gives a date one SLA verdict, from its first
-    # run. At 2d87b9e the rerun ends after the breach time and publishes a
-    # second verdict, SLA_BREACH.
+    # Interlock judges a date by its first run, so the rerun publishes no
+    # second verdict even when it ends after the breach time.
     "late": ("JOB_COMPLETED", "SLA_MET", "LATE_DATA_ARRIVAL", "RERUN_ACCEPTED", "JOB_COMPLETED"),
     # The orchestrator retries the failed lambda job once.
     "fail-once": ("JOB_FAILED", "JOB_COMPLETED", "SLA_MET"),

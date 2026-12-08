@@ -1,7 +1,7 @@
 module "interlock" {
   # Must match INTERLOCK_REF in the Makefile, which builds the Lambda zips
   # from the same commit (make check-interlock-ref).
-  source = "git::https://github.com/dwsmith1983/interlock.git//deploy/terraform?ref=2d87b9e39e40962db8f6e847579220081ff203fc"
+  source = "git::https://github.com/dwsmith1983/interlock.git//deploy/terraform?ref=586b784c895af78bdcbbe2b4dc50421ac0b62f7a"
 
   # pipelines_path and mapping_file are written by make render, the only
   # source of pipeline IDs.
@@ -20,8 +20,8 @@ module "interlock" {
   # The demo must tear down with terraform destroy.
   deletion_protection = false
 
-  # The module takes "" for AWS managed keys; it does not accept null.
-  kms_key_arn = var.enable_cmk_encryption ? local.kms_key_arn : ""
+  # Null for AWS managed keys. An object, so the key created in this apply plans.
+  kms_key = var.enable_cmk_encryption ? { arn = local.kms_key_arn } : null
 
   alert_sns_topic_arns = { for level, topic in aws_sns_topic.alerts : level => [topic.arn] }
 

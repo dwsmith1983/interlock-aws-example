@@ -14,7 +14,6 @@ alert_email = ""
 
 # Customer managed KMS key for the interlock tables and queues, the alert
 # topics, the data bucket and the example's log groups.
-# A first apply with it on needs `terraform apply -target=aws_kms_key.main` first, until interlock fixes its module.
 enable_cmk_encryption = false
 
 # Optional tuning, shown with the defaults.

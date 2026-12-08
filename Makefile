@@ -1,4 +1,4 @@
-.PHONY: build-generator build-bronze build-interlock build-dashboard-api build-daily-sensor build-run-calendar build-dashboard build-banking-consumer build-banking-aggregator build-banking build-all tf-init tf-apply tf-destroy clean deploy restart-schedules test lint tf-check check-interlock-ref check-interlock-build render check-configs
+.PHONY: build-generator build-bronze build-interlock build-dashboard-api build-daily-sensor build-run-calendar build-dashboard build-all tf-init tf-apply tf-destroy clean deploy restart-schedules test lint tf-check check-interlock-ref render check-configs
 
 SHELL := bash
 
@@ -7,11 +7,11 @@ BRONZE_DIR := bronze_consumer
 BUILD_DIR := build
 DEPLOY_DIR := deploy/terraform
 ENVIRONMENT ?= dev
-AWS_REGION := ap-southeast-1
+AWS_REGION ?= ap-southeast-1
 
 # Interlock commit the module source and the Lambda binaries both come from.
 # deploy/terraform/interlock.tf must pin the same ref (make check-interlock-ref).
-INTERLOCK_REF := 2d87b9e39e40962db8f6e847579220081ff203fc
+INTERLOCK_REF := 586b784c895af78bdcbbe2b4dc50421ac0b62f7a
 INTERLOCK_REPO := https://github.com/dwsmith1983/interlock.git
 INTERLOCK_SOURCE := git::$(INTERLOCK_REPO)//deploy/terraform?ref=$(INTERLOCK_REF)
 INTERLOCK_HANDLERS := stream-router orchestrator sla-monitor watchdog event-sink alert-dispatcher
@@ -46,11 +46,6 @@ check-interlock-ref:
 		{ echo "$(DEPLOY_DIR)/interlock.tf must set source = \"$(INTERLOCK_SOURCE)\"" >&2; exit 1; }
 	@echo "interlock.tf pins INTERLOCK_REF $(INTERLOCK_REF)"
 
-# Stops a deploy of zips built from another ref.
-check-interlock-build:
-	@[[ "$$(cat $(BUILD_DIR)/interlock/.ref 2>/dev/null)" == "$(INTERLOCK_REF)" ]] || \
-		{ echo "$(BUILD_DIR)/interlock was not built at INTERLOCK_REF $(INTERLOCK_REF): run make build-interlock" >&2; exit 1; }
-
 # The generator reads the scenario plan, so pipelines/ goes into the zip too.
 build-generator:
 	@echo "Packaging feed-generator Lambda..."
@@ -71,9 +66,15 @@ build-bronze:
 	@echo "Built $(BUILD_DIR)/bronze-consumer.zip"
 
 # Builds the six handlers with interlock's own deploy/build.sh at INTERLOCK_REF.
-# Only the zips come out, into build/interlock, with .ref naming the commit.
+# Only the zips come out, into build/interlock, with .ref naming the commit,
+# written last. A finished build at INTERLOCK_REF is kept: every build gives
+# new zip bytes, which would make each plan update the six Lambdas.
 build-interlock: check-interlock-ref
-	@mkdir -p $(BUILD_DIR)/interlock
+	@ok=1; for h in $(INTERLOCK_HANDLERS); do [[ -f $(BUILD_DIR)/interlock/$$h.zip ]] || ok=0; done; \
+	if [[ $$ok == 1 && "$$(cat $(BUILD_DIR)/interlock/.ref 2>/dev/null)" == "$(INTERLOCK_REF)" ]]; then \
+		echo "$(BUILD_DIR)/interlock is already built at INTERLOCK_REF $(INTERLOCK_REF)"; exit 0; fi; \
+	echo "Building the interlock Lambdas at INTERLOCK_REF $(INTERLOCK_REF)..."; \
+	mkdir -p $(BUILD_DIR)/interlock; \
 	docker run --rm --memory 4g --cpus 4 -v "$(CURDIR)/$(BUILD_DIR)/interlock:/out" $(GO_IMAGE) sh -c '\
 		set -e; find /out \( -name "*.zip" -o -name .ref \) -delete; \
 		apt-get update -qq; apt-get install -y -qq zip >/dev/null; \
@@ -118,31 +119,15 @@ build-dashboard:
 	@cd dashboard && npm run build
 	@echo "Dashboard built in dashboard/dist/"
 
-# Banking pipeline build targets
-build-banking-consumer:
-	@echo "Packaging banking-consumer Lambda..."
-	@mkdir -p $(BUILD_DIR)/banking-consumer-pkg
-	@cp banking/consumer/handler.py $(BUILD_DIR)/banking-consumer-pkg/
-	@cd $(BUILD_DIR)/banking-consumer-pkg && zip -r ../banking-consumer.zip . -x "__pycache__/*" "*.pyc"
-	@echo "  -> $(BUILD_DIR)/banking-consumer.zip"
-
-build-banking-aggregator:
-	@echo "Packaging banking-aggregator Lambda..."
-	@mkdir -p $(BUILD_DIR)/banking-aggregator-pkg
-	@cp banking/aggregator/handler.py $(BUILD_DIR)/banking-aggregator-pkg/
-	@cd $(BUILD_DIR)/banking-aggregator-pkg && zip -r ../banking-aggregator.zip . -x "__pycache__/*" "*.pyc"
-	@echo "  -> $(BUILD_DIR)/banking-aggregator.zip"
-
-build-banking: build-banking-consumer build-banking-aggregator
-	@echo "Banking pipeline Lambda packages built."
-
-build-all: build-generator build-bronze build-interlock build-daily-sensor build-run-calendar build-banking
+build-all: build-generator build-bronze build-interlock build-daily-sensor build-run-calendar
 	@echo "All build artifacts ready in $(BUILD_DIR)/"
 
 tf-init:
 	cd $(DEPLOY_DIR) && terraform init
 
-tf-apply: check-interlock-build check-configs
+# Runs build-all first, so a stale zip is never deployed: the example's zips
+# are rebuilt, and the interlock ones unless already built at INTERLOCK_REF.
+tf-apply: build-all check-configs
 	cd $(DEPLOY_DIR) && terraform apply
 
 tf-destroy:
@@ -154,8 +139,11 @@ SCHEDULE_RULES := feed-generator-schedule run-calendar-runs run-calendar-stops
 restart-schedules:
 	@echo "Cycling EventBridge schedules..."
 	@for rule in $(SCHEDULE_RULES); do \
-		aws events disable-rule --name $(ENVIRONMENT)-$$rule --region $(AWS_REGION) && sleep 2 && \
-		aws events enable-rule --name $(ENVIRONMENT)-$$rule --region $(AWS_REGION) || exit 1; done
+		name=$(ENVIRONMENT)-$$rule; \
+		aws events disable-rule --name $$name --region $(AWS_REGION) && sleep 2 && \
+		aws events enable-rule --name $$name --region $(AWS_REGION) || \
+			{ echo "$$name may be left disabled; if so, rerunning make restart-schedules enables it." >&2; exit 1; }; \
+	done
 	@echo "EventBridge schedules restarted"
 
 deploy: tf-apply restart-schedules
