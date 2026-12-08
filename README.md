@@ -10,7 +10,6 @@ Production-grade telecom ETL pipeline demonstrating [Interlock](https://github.c
 EventBridge (rate 15m)
   |- CDR rule --> telecom-generator Lambda --> S3 raw cdr/
   |- SEQ rule --> telecom-generator Lambda --> S3 raw seq/
-  |- rate(10m) -> dryrun-demo Lambda -> S3 dryrun-demo/ + sensors (dry run only)
                                                   |
                                           EventBridge S3 PutObject
                                                   |
@@ -66,47 +65,6 @@ Each hour gets its own sensor record and SFN execution:
 - SLA deadline `:30` resolves to `T10:30:00Z` for hour 10
 
 Daily pipelines accumulate completed hours in a StringSet. When all 24 arrive, `all_hours_complete=true` fires the daily SFN.
-
-### Dry Run Demo
-
-The `dryrun-weather` pipeline demonstrates Interlock's dry run mode (`dryRun: true`). It evaluates trigger conditions and SLA timing against real sensor data but never starts Step Function executions — letting teams observe Interlock behavior alongside existing scheduled pipelines before switching to full control.
-
-**How it works:**
-
-1. EventBridge invokes `dryrun-demo` Lambda every 10 minutes (6x/hour)
-2. Each invocation generates a variable batch of weather station readings (1-6 stations, time-of-day weighted)
-3. Lambda writes readings to S3 (`dryrun-demo/par_day=YYYYMMDD/par_hour=HH/`)
-4. Lambda updates two sensors in the Interlock control table:
-   - `weather-ready` — trigger sensor tracking `total_readings`, `valid_readings`, and `complete`
-   - `weather-audit` — post-run sensor tracking `total_readings` for drift detection
-5. When `total_readings >= 12 AND valid_pct >= 0.75`, the stream-router emits dry run events
-
-**Events emitted (all observation-only, no executions started):**
-
-| Event | When |
-|-------|------|
-| `DRY_RUN_WOULD_TRIGGER` | Trigger condition met |
-| `DRY_RUN_SLA_PROJECTION` | SLA met/breach estimate (deadline `:45`) |
-| `DRY_RUN_LATE_DATA` | Sensor updated after trigger fired |
-| `DRY_RUN_DRIFT` | Audit reading count diverged from baseline |
-
-**Variation model:** Batch sizes vary by time of day (day hours 06-23 UTC average ~3.7 readings; night hours 00-05 UTC average ~2.2). About 15% of readings are degraded quality (< 0.7). This produces natural variation — some hours trigger early with margin, others trigger late or not at all.
-
-**Manual test:**
-
-```bash
-# Invoke once
-aws lambda invoke --function-name dev-dryrun-demo --payload '{}' /tmp/out.json
-cat /tmp/out.json
-
-# Check sensors
-aws dynamodb query --table-name dev-interlock-control \
-  --key-condition-expression 'PK = :pk AND begins_with(SK, :sk)' \
-  --expression-attribute-values '{":pk":{"S":"PIPELINE#dryrun-weather"},":sk":{"S":"SENSOR#"}}' \
-  --query 'Items[*].{SK:SK.S,data:data.M}'
-
-# Invoke 4-5 more times to trigger completion, then check for DRY_RUN markers
-```
 
 ## Data Streams
 
@@ -164,10 +122,8 @@ Each raw file contains up to 100K records (~1.5-3 MB gzipped). Bronze and silver
 ### Build and Deploy
 
 ```bash
-# Build all Lambda and Glue artifacts
-make build-all
-
-# Initialize and deploy infrastructure
+# Initialize and deploy infrastructure (tf-apply runs build-all and
+# check-configs first)
 make tf-init
 make tf-apply
 
@@ -181,14 +137,7 @@ Or in one step after initial `tf-init`:
 make deploy   # runs tf-apply + restart-schedules
 ```
 
-### Backfill Historical Data
-
-```bash
-# Generate data from a specific date to now
-./scripts/backfill.sh 2026-03-01
-```
-
-The backfill script invokes the generator Lambda for every 15-minute window from the start date to the current time.
+`make deploy` and `make restart-schedules` use `AWS_REGION` (default `ap-southeast-1`, also read from the environment), which must match `aws_region` in `terraform.tfvars`, e.g. `make deploy AWS_REGION=us-east-1`.
 
 ### Manual Invocation
 
@@ -236,40 +185,12 @@ Costs depend heavily on data volume. Glue is the primary cost driver.
 ```
 generator/
     handler.py              # Lambda entry point
-    sessions.py             # Session generation (CDR calls, SEQ browsing)
-    generate.py             # Sessions -> records -> S3
-    distribution.py         # Time-of-day traffic distribution
-    phones.py               # 500K phone number pool
-    towers.py               # Tower loading, adjacency, mobility
-    websites.py             # ~500 weighted domains
-    reference/
-        towers.json         # Static tower data (2000 entries)
 bronze_consumer/
     handler.py              # Kinesis Lambda entry point
     sensor.py               # Hourly/daily sensor updates to Interlock control table
-    delta_writer.py         # Write records to Delta Lake
-    hasher.py               # SHA-256 phone number hashing
-    s3_reader.py            # Read gzipped JSONL from S3
-audit/
-    handler.py              # Hourly reconciliation (Delta count vs sensor count)
-glue_jobs/
-    args.py                 # Argument resolution (--par_day, --par_hour, --s3_bucket)
-    components.py           # ReadBronzeDelta, CdrAggTransform, SeqAggTransform, WriteSilverDelta
-    cdr_agg_hour.py         # Hourly CDR aggregation
-    cdr_agg_day.py          # Daily CDR aggregation
-    seq_agg_hour.py         # Hourly SEQ aggregation
-    seq_agg_day.py          # Daily SEQ aggregation
 pipelines/
     timing.py               # SLA, cutoff, watch window and scenario times per pipeline type
     render.py               # Templates; renders the pipeline and mapping files (make render)
-lambdas/
-    dryrun_demo/
-        handler.py          # Weather station simulation (EventBridge 10-min schedule)
-        requirements.txt
-scripts/
-    backfill.sh             # Historical data generation
-    build_delta_layer.sh    # Build pyarrow/deltalake Lambda layer via Docker
-    gen_towers.py           # One-time tower reference data generator
 deploy/
     terraform/              # All infrastructure (108 resources)
 ```
