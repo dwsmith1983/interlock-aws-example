@@ -1,4 +1,4 @@
-.PHONY: build-generator build-bronze build-interlock build-dashboard-api build-daily-sensor build-run-calendar build-dashboard build-all tf-init tf-apply tf-destroy clean deploy restart-schedules test lint tf-check check-interlock-ref render check-configs
+.PHONY: build-generator build-bronze build-interlock build-dashboard-api build-daily-sensor build-run-calendar build-rollup build-dashboard build-all tf-init tf-apply tf-destroy clean deploy restart-schedules test lint tf-check check-interlock-ref render check-configs
 
 SHELL := bash
 
@@ -114,12 +114,22 @@ build-run-calendar:
 		{ echo "$(BUILD_DIR)/run-calendar.zip must hold its handler and pipelines/ and no tests" >&2; exit 1; }
 	@echo "Built $(BUILD_DIR)/run-calendar.zip"
 
+# One zip for every rollup function (rollup.tf), packed the same way.
+build-rollup:
+	@echo "Packaging rollup Lambda..."
+	@mkdir -p $(BUILD_DIR)
+	@rm -f $(BUILD_DIR)/rollup.zip
+	@zip -r $(BUILD_DIR)/rollup.zip lambdas/__init__.py lambdas/rollup pipelines -x '*/__pycache__/*' '*.pyc' '*/tests/*'
+	@zipinfo -1 $(BUILD_DIR)/rollup.zip | awk '/(^|\/)tests\// {bad = 1} $$0 ~ /^(lambdas\/rollup\/handler|pipelines\/(scenario|render|timing))\.py$$/ {ok++} END {exit bad || ok != 4}' || \
+		{ echo "$(BUILD_DIR)/rollup.zip must hold its handler and pipelines/ and no tests" >&2; exit 1; }
+	@echo "Built $(BUILD_DIR)/rollup.zip"
+
 build-dashboard:
 	@echo "Building dashboard static site..."
 	@cd dashboard && npm run build
 	@echo "Dashboard built in dashboard/dist/"
 
-build-all: build-generator build-bronze build-interlock build-daily-sensor build-run-calendar
+build-all: build-generator build-bronze build-interlock build-daily-sensor build-run-calendar build-rollup
 	@echo "All build artifacts ready in $(BUILD_DIR)/"
 
 tf-init:
@@ -156,7 +166,7 @@ clean:
 test:
 	set -o pipefail; $(SRC_TAR) | $(DOCKER_RUN) $(PY_IMAGE) sh -c '$(UNPACK); \
 		pip install -q --root-user-action=ignore boto3==$(BOTO3_VERSION) pytest==$(PYTEST_VERSION) "moto[dynamodb,s3]==$(MOTO_VERSION)"; \
-		python -m pytest -q -p no:cacheprovider bronze_consumer generator pipelines lambdas/daily_sensor lambdas/run_calendar'
+		python -m pytest -q -p no:cacheprovider bronze_consumer generator pipelines lambdas/daily_sensor lambdas/run_calendar lambdas/rollup'
 
 lint:
 	set -o pipefail; $(SRC_TAR) | $(DOCKER_RUN) $(PY_IMAGE) sh -c '$(UNPACK); \

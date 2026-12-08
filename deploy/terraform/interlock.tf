@@ -25,6 +25,10 @@ module "interlock" {
 
   alert_sns_topic_arns = { for level, topic in aws_sns_topic.alerts : level => [topic.arn] }
 
+  # The orchestrator may invoke the rollups the rendered jobs name, and nothing else (rollup.tf).
+  enable_lambda_trigger = true
+  lambda_trigger_arns   = [for f in aws_lambda_function.rollup : f.arn]
+
   lambda_concurrency = {
     stream_router    = -1
     orchestrator     = -1
