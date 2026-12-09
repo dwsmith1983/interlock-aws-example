@@ -1,5 +1,4 @@
-"""Check window markers and the run keys they exclude from make verify, and
-make verify run against the exported events."""
+"""Check window markers and the run keys they exclude from make verify."""
 import io
 import json
 from datetime import UTC, datetime, timedelta
@@ -9,6 +8,7 @@ import pytest
 
 import harness.verify as hv
 from harness import windows as hw
+from harness.tests.test_assertions import stop_time
 from harness.tests.test_verify import find, ok
 from harness.verify import RunKey
 from pipelines.scenario import DAILY_CDR, HOURLY
@@ -33,6 +33,10 @@ def test_active_interval_of_each_kind_of_key():
     assert hv.active(TYO) == hv.active(NYC)
     day = find(DAILY_CDR, "on-time")  # its hours land all day: from the period start
     assert hv.active(day) == (hv.period_start(day), hv.settled_at(day))
+    never = find(DAILY_CDR, "never")  # its reminders run to the stop time
+    assert hv.active(never) == (hv.period_start(never), stop_time(never) + hv.SETTLE_MARGIN + hw.WINDOW_MARGIN)
+    hour = find(HOURLY, "never")
+    assert hv.active(hour)[1] == stop_time(hour) + hv.SETTLE_MARGIN + hw.WINDOW_MARGIN
 
 
 def test_closed_window_excludes_a_key_whose_active_interval_overlaps_it():
@@ -105,26 +109,3 @@ def test_malformed_marker_is_an_error_naming_its_key(aws, body):
     s3.put_object(Bucket="data", Key=f"{hw.CLOSED_PREFIX}bad.json", Body=body)
     with pytest.raises(ValueError, match=f"{hw.CLOSED_PREFIX}bad.json is not a window marker"):
         hw.read_windows(s3, "data")
-
-
-def test_verify_main_marks_keys_excluded_by_a_window_and_does_not_judge_them(stack, capsys):
-    row = next(r for r in stack.scan()["Items"] if (r.get("pipelineId"), r.get("date"), r.get("eventType"))
-               == ("silver-cdr-hour-nyc", "2026-12-08T22", "JOB_COMPLETED"))
-    stack.delete_item(Key={"PK": row["PK"], "SK": row["SK"]})
-    w = hw.Window("stop-rollup", at(4), at(4, 30), ("silver-cdr-hour-nyc",), ())
-    boto3.client("s3").put_object(Bucket="data", Key=f"{hw.CLOSED_PREFIX}1796788800000-stop-rollup.json",
-                                  Body=json.dumps(w.to_json()))
-    assert hv.main(["--environment", "dev", "--since", "2026-12-09T02:00:00Z"], now=NOW) == 1
-    out = capsys.readouterr().out.splitlines()
-    assert ("EXCLUDED silver-cdr-hour-nyc 2026-12-08T22 (fail-once): "
-            "check window stop-rollup from 2026-12-09T04:00:00Z") in out
-    assert not any(line.startswith("MISMATCH silver-cdr-hour-nyc") for line in out)
-    assert any(line.startswith("MISMATCH silver-cdr-hour-lax 2026-12-08T19") for line in out)
-    assert any(line.startswith("ok: 7  mismatch: 1") and line.endswith("excluded: 2") for line in out)
-    assert out[-1] == "RESULT: MISMATCH"
-
-
-def test_main_exits_2_on_a_malformed_window_marker(stack, capsys):
-    boto3.client("s3").put_object(Bucket="data", Key=f"{hw.CLOSED_PREFIX}bad.json", Body=b"[]")
-    assert hv.main(["--environment", "dev", "--since", "2026-12-09T03:00:00Z"], now=NOW) == 2
-    assert f"{hw.CLOSED_PREFIX}bad.json is not a window marker" in capsys.readouterr().err

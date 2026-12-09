@@ -162,14 +162,24 @@ make verify ENVIRONMENT=dev AWS_REGION=ap-southeast-1
 
 A run key is judged once its period (hour `H:00`, or local midnight for daily pipelines) began at or after `SINCE` and its cutoff, watch window and 15 more minutes have passed; until then it is pending. Each tracked event type must appear as often as the scenario expects, in any order. Defect events (`RETRY_EXHAUSTED`, `SFN_TIMEOUT` and the like) fail a key; `EVALUATION_RELEASED` is listed but does not. The first output line shows the `SINCE` in use, then a table of judged keys per pipeline type and scenario.
 
-Check windows are the time a changing check held the stack in an odd state. Each is an object in the data bucket: `harness/open.json` while the check runs, then `harness/windows/<start ms>-<check>.json`. A key whose active time (10 minutes before its first delivery, or for a daily CDR key its local midnight, up to its settle time) overlaps a window naming its pipeline, plus 15 minutes after the window, is listed as `EXCLUDED` and not judged. A window that names no pipeline excludes no key.
+After the keys come five assertions, each printed as `ok <name>` or `FAILED <name>: expected ...; saw ...`:
+
+- `no_config_invalid`: no `CONFIG_INVALID` event
+- `problems_cleared`: no open problem on a judged key, except a never key's `SENSOR_DEADLINE_EXPIRED`, which must have its reminders stopped by 15 minutes after its stop time
+- `reminders_bounded`: a never key past its stop time got 1 to 3 reminders for its deadline
+- `reminders_stopped_once`: one `REMINDERS_STOPPED` per never key past its stop time
+
+The two reminder lines also show how many never keys they judged.
+- `no_unexpected_alarm`: every alarm change is to `OK`, except inside a check window that names the alarm, and the first heartbeat `ALARM` within 30 minutes of the earliest event read, which a first deploy raises before the watchdog's first run
+
+Check windows are the time a changing check held the stack in an odd state. Each is an object in the data bucket: `harness/open.json` while the check runs, then `harness/windows/<start ms>-<check>.json`. A key whose active time (10 minutes before its first delivery, or for a daily CDR key its local midnight, up to its settle time, or for a never key 30 minutes past its reminders' stop time) overlaps a window naming its pipeline, plus 15 minutes after the window, is listed as `EXCLUDED` and not judged. A window that names no pipeline excludes no key.
 
 `SINCE` defaults to the earliest event in the table, which is right for a fresh deploy. After upgrading a stack that already has events, pass the upgrade time, so dates judged by the older release are left out. If the first hour after a deploy mismatches on `SLA_WARNING`, run again with `SINCE` set to the next full hour.
 
 The last line of the output is the result, with the exit code of `python -m harness.verify`:
 
 - `RESULT: OK` (0): every judged key matched, and each of the hourly, daily and banking types has at least one judged key
-- `RESULT: MISMATCH` (1): a key has missing, extra or defect events (this wins over `2`)
+- `RESULT: MISMATCH` (1): a key has missing, extra or defect events, or an assertion failed (this wins over `2`)
 - `RESULT: NOT JUDGED` (2): a pipeline type has no judged key yet, or a check window is open (`a check window is open: <check> since <time>`)
 
 A usage error (a bad or future `SINCE`, no `AWS_REGION`), a rollup function without the two variables, a window object that does not parse, or an AWS error also exits 2, with a one line message and no `RESULT` line. `make` shows the code as `Error 1` or `Error 2` but itself returns 2 for both, so read the `RESULT` line rather than the exit status of `make verify`.
