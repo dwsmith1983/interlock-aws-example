@@ -1,0 +1,78 @@
+"""Events table reads."""
+from collections.abc import Iterable, Iterator, Mapping
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import Any, Protocol
+
+from boto3.dynamodb.conditions import Key
+
+
+@dataclass(frozen=True)
+class Event:
+    pipeline: str  # pipelineId; INFRASTRUCTURE for alarms, "" when the event has none
+    run_key: str  # the row's date, "" when it has none
+    type: str
+    at: datetime  # UTC, from timestamp (epoch ms)
+    message: str
+    detail: Mapping[str, object]
+
+
+# Partition keys besides the pipelines: CloudWatch alarms, and events with no pipeline ID.
+EXTRA_KEYS = ("INFRASTRUCTURE", "")
+EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+
+
+class Table(Protocol):
+    """A boto3 DynamoDB Table resource, or anything with its query()."""
+
+    def query(self, **kwargs: Any) -> dict[str, Any]: ...
+
+
+def parse_event(item: Mapping[str, object]) -> Event | None:
+    """None for a row that is not an event, such as a Slack thread row."""
+    if not item.get("eventType"):
+        return None
+    return Event(
+        pipeline=str(item.get("pipelineId", "")),
+        run_key=str(item.get("date", "")),
+        type=str(item["eventType"]),
+        at=EPOCH + timedelta(milliseconds=int(item["timestamp"])),
+        message=str(item.get("message", "")),
+        detail=detail if isinstance(detail := item.get("detail"), Mapping) else {},
+    )
+
+
+def read_events(table: Table, pipelines: Iterable[str], since: datetime, until: datetime) -> list[Event]:
+    """Events from since to until, both included. SK starts with the 13 digit
+    millisecond time, so Slack thread rows (THREAD#...) never fall between."""
+    low, high = str(_ms(since)), str(_ms(until) + 1)
+    out = []
+    for pipeline in pipelines:
+        condition = Key("PK").eq(f"PIPELINE#{pipeline}") & Key("SK").between(low, high)
+        for item in _pages(table, KeyConditionExpression=condition):
+            if (e := parse_event(item)) is not None:
+                out.append(e)
+    return out
+
+
+def earliest_event(table: Table, pipelines: Iterable[str]) -> datetime | None:
+    """The time of the first event row under any of the pipelines."""
+    first = []
+    for pipeline in pipelines:
+        page = table.query(KeyConditionExpression=Key("PK").eq(f"PIPELINE#{pipeline}") & Key("SK").lt(":"),
+                           Limit=1)
+        first += [e.at for item in page["Items"] if (e := parse_event(item)) is not None]
+    return min(first, default=None)
+
+
+def _pages(table: Table, **query: Any) -> Iterator[dict[str, Any]]:
+    while True:
+        page = table.query(**query)
+        yield from page["Items"]
+        if "LastEvaluatedKey" not in page:
+            return
+        query["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+
+
+def _ms(t: datetime) -> int:
+    return (t - EPOCH) // timedelta(milliseconds=1)
