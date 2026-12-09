@@ -1,6 +1,6 @@
 """make verify: the events table judged against the scenario plan, with
 reads only. A run key is judged once its period began at or after SINCE and
-its settle time has passed."""
+its settle time has passed, unless a check window overlaps it."""
 import argparse
 import logging
 import os
@@ -17,7 +17,8 @@ import boto3
 from botocore.exceptions import BotoCoreError, ClientError
 
 from harness.events import EXTRA_KEYS, Event, earliest_event, read_events
-from harness.stack import names, pipeline_ids
+from harness.stack import Names, discover, names, pipeline_ids
+from harness.windows import WINDOW_MARGIN, Window, read_windows
 from pipelines import scenario as plan
 from pipelines.timing import FEEDS, TIMINGS
 
@@ -31,9 +32,8 @@ DEFECTS = frozenset({"RETRY_EXHAUSTED", "MANUAL_RERUN_REQUIRED", "VALIDATION_EXH
                      "RERUN_REJECTED", "INFRA_FAILURE", "SFN_TIMEOUT"})
 RELEASED = "EVALUATION_RELEASED"
 COMPARED = plan.TRACKED_EVENTS - DEFECTS - {RELEASED}
-JUDGED = ("ok", "mismatch", "explained")
-EXPLAINED = "fail-once marker was already used: an infra retry or a stack reset that kept the bucket"
-UNCHECKED = "fail-once marker not checked"
+JUDGED = ("ok", "mismatch")
+ACTIVE_LEAD = timedelta(minutes=10)
 RESULTS = ("OK", "MISMATCH", "NOT JUDGED")  # by exit code
 SINCE_FORM = "YYYY-MM-DDTHH:MM:SSZ"
 SINCE_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?Z")
@@ -54,7 +54,7 @@ class RunKey:
 class Verdict:
     key: RunKey
     scenario: str
-    state: str  # ok | pending | mismatch | explained
+    state: str  # ok | pending | mismatch | excluded
     missing: Counter[str]
     extra: Counter[str]
     defects: Counter[str]
@@ -97,8 +97,26 @@ def planned(since: datetime, now: datetime) -> list[RunKey]:
     return keys
 
 
-def judge(k: RunKey, events: Sequence[Event], now: datetime, marker_used: bool | None = None) -> Verdict:
-    """marker_used: the fail-once marker exists (True explains the key), is missing, or None: not checked."""
+def active(k: RunKey) -> tuple[datetime, datetime]:
+    """When a check can change the key's events: from shortly before its first
+    delivery (a daily CDR key's hours land all day, so from its period start)
+    to its settle time."""
+    if k.template == plan.DAILY_CDR:
+        start = period_start(k)
+    else:
+        start = plan.deliveries(k.template, k.feed, k.key)[0].at.astimezone(UTC) - ACTIVE_LEAD
+    return start, settled_at(k)
+
+
+def excluded_by(k: RunKey, windows: Sequence[Window], now: datetime) -> Window | None:
+    """The first window naming the key's pipeline whose span, plus the margin
+    after it, overlaps the key's active interval; an open window runs to now."""
+    start, end = active(k)
+    return next((w for w in windows if (w.pipelines is None or k.pipeline in w.pipelines)
+                 and w.start <= end and start <= (w.end or now) + WINDOW_MARGIN), None)
+
+
+def judge(k: RunKey, events: Sequence[Event], now: datetime) -> Verdict:
     s = plan.scenario(k.template, k.feed, k.key)
     if now < settled_at(k):
         return Verdict(k, s, "pending", Counter(), Counter(), Counter(), 0, "")
@@ -107,28 +125,32 @@ def judge(k: RunKey, events: Sequence[Event], now: datetime, marker_used: bool |
     defects = Counter({t: n for t, n in types.items() if t in DEFECTS})
     expected = Counter(plan.expected_events(k.template, k.feed, k.key))
     missing, extra = expected - seen, seen - expected
-    state, note = ("mismatch" if missing or extra or defects else "ok"), ""
-    if s == "fail-once" and not defects and seen == Counter(plan.EXPECTED_EVENTS["on-time"]):
-        if marker_used:
-            state, note = "explained", EXPLAINED
-        elif marker_used is None:
-            note = UNCHECKED
-    return Verdict(k, s, state, missing, extra, defects, types[RELEASED], note)
+    state = "mismatch" if missing or extra or defects else "ok"
+    return Verdict(k, s, state, missing, extra, defects, types[RELEASED], "")
 
 
-def verify(events: Sequence[Event], since: datetime, now: datetime) -> list[Verdict]:
+def verify(events: Sequence[Event], since: datetime, now: datetime, windows: Sequence[Window] = ()) -> list[Verdict]:
     by_key = defaultdict(list)
     for e in events:
         by_key[e.pipeline, e.run_key].append(e)
-    return [judge(k, by_key[k.pipeline, k.key], now) for k in planned(since, now)]
+    verdicts = []
+    for k in planned(since, now):
+        if w := excluded_by(k, windows, now):
+            note = f"check window {w.check} from {w.start:%Y-%m-%dT%H:%M:%SZ}"
+            verdicts.append(Verdict(k, plan.scenario(k.template, k.feed, k.key), "excluded",
+                                    Counter(), Counter(), Counter(), 0, note))
+            continue
+        verdicts.append(judge(k, by_key[k.pipeline, k.key], now))
+    return verdicts
 
 
 def _counts(c: Counter[str]) -> str:
     return ", ".join(f"{t} x{n}" for t, n in sorted(c.items()))
 
 
-def report(verdicts: Sequence[Verdict], out: TextIO) -> int:
-    """Exit code: 1 on any mismatch, else 2 when a template has no judged key, else 0."""
+def report(verdicts: Sequence[Verdict], out: TextIO, windows: Sequence[Window] = ()) -> int:
+    """Exit code: 1 on any mismatch, else 2 when a template has no judged key
+    or a check window is open, else 0."""
     judged = [v for v in verdicts if v.state in JUDGED]
     counts = Counter((v.key.template, v.scenario) for v in judged)
     print("judged keys by template and scenario", file=out)
@@ -136,22 +158,24 @@ def report(verdicts: Sequence[Verdict], out: TextIO) -> int:
     for t in TIMINGS:
         print(f"{t:<16}" + "".join(f"{counts[t, s]:>10}" for s in plan.SCENARIOS), file=out)
     states = Counter(v.state for v in verdicts)
-    print("  ".join(f"{s}: {states[s]}" for s in (*JUDGED, "pending")), file=out)
+    print("  ".join(f"{s}: {states[s]}" for s in (*JUDGED, "pending", "excluded")), file=out)
     for v in verdicts:
         name = f"{v.key.pipeline} {v.key.key} ({v.scenario})"
         if v.state == "mismatch":
             parts = (("missing", v.missing), ("extra", v.extra), ("defects", v.defects))
             print(f"MISMATCH {name}: " + "; ".join(f"{p} {_counts(c)}" for p, c in parts if c)
                   + (f" ({v.note})" if v.note else ""), file=out)
-        elif v.state == "explained":
-            print(f"EXPLAINED {name}: {v.note}", file=out)
+        elif v.state == "excluded":
+            print(f"EXCLUDED {name}: {v.note}", file=out)
     if released := [v for v in verdicts if v.released]:
         print("EVALUATION_RELEASED, counted but not a failure:", file=out)
         for v in released:
             print(f"  {v.key.pipeline} {v.key.key} x{v.released}", file=out)
     if unjudged := [t for t in TIMINGS if not any(counts[t, s] for s in plan.SCENARIOS)]:
         print("no judged keys yet for " + ", ".join(unjudged), file=out)
-    code = 1 if states["mismatch"] else 2 if unjudged else 0
+    for w in (still_open := [w for w in windows if w.end is None]):
+        print(f"a check window is open: {w.check} since {w.start:%Y-%m-%dT%H:%M:%SZ}", file=out)
+    code = 1 if states["mismatch"] else 2 if unjudged or still_open else 0
     print(f"RESULT: {RESULTS[code]}", file=out)
     return code
 
@@ -185,28 +209,33 @@ def main(argv: Sequence[str] | None = None, now: datetime | None = None) -> int:
         print(e, file=sys.stderr)
         return 2
     try:
-        return _run(stack.events_table, region, since, now)
+        return _run(stack, region, since, now)
     except ClientError as e:
         print(f"AWS error: {e.response.get('Error', {}).get('Code', 'unknown')}", file=sys.stderr)
     except BotoCoreError as e:
         print(f"AWS error: {type(e).__name__}", file=sys.stderr)
+    except ValueError as e:  # a rollup with no bucket or table variable, a malformed window marker
+        print(e, file=sys.stderr)
     return 2
 
 
-def _run(table_name: str, region: str, since: datetime | None, now: datetime) -> int:
-    table = boto3.resource("dynamodb", region_name=region).Table(table_name)
+def _run(stack: Names, region: str, since: datetime | None, now: datetime) -> int:
+    session = boto3.Session(region_name=region)
+    db, s3 = session.resource("dynamodb"), session.client("s3")
+    bucket, _ = discover(session.client("lambda"), stack)
+    table = db.Table(stack.events_table)
     pipelines = (*pipeline_ids(), *EXTRA_KEYS)
     source = "given" if since else "the earliest event"
     if since is None and (since := earliest_event(table, pipelines)) is None:
-        print(f"no events in {table_name}, nothing to judge")
+        print(f"no events in {stack.events_table}, nothing to judge")
         return 2
     print(f"SINCE {since:%Y-%m-%dT%H:%M:%SZ} ({source}), now {now:%Y-%m-%dT%H:%M:%SZ}")
-    events = read_events(table, pipelines, since, now)
-    verdicts = verify(events, since, now)
+    events, windows = read_events(table, pipelines, since, now), read_windows(s3, bucket)
+    verdicts = verify(events, since, now, windows)
     keys = {(v.key.pipeline, v.key.key) for v in verdicts}
     stray = sum(e.type in DEFECTS and e.at >= since and (e.pipeline, e.run_key) not in keys for e in events)
     print(f"{stray} defect events at or after SINCE match no judged or pending key")
-    return report(verdicts, sys.stdout)
+    return report(verdicts, sys.stdout, windows)
 
 
 if __name__ == "__main__":

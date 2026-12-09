@@ -152,7 +152,7 @@ aws s3 ls s3://{bucket}/cdr/ --recursive
 
 ### Verify
 
-`make verify` reads the Interlock events table and compares each run key with the scenario plan in `pipelines/scenario.py`. It only reads, and runs in a container with the AWS CLI's current credentials, passed by variable name.
+`make verify` reads the Interlock events table and compares each run key with the scenario plan in `pipelines/scenario.py`. It only reads, and runs in a container with the AWS CLI's current credentials, passed by variable name. The data bucket and the control table come from the `S3_BUCKET` and `INTERLOCK_CONTROL_TABLE` variables of the `{env}-cdr-rollup-hour` function; no other variable is kept or printed. The calls it makes are DynamoDB `Query`, S3 `GetObject` and `ListObjectsV2`, and Lambda `GetFunctionConfiguration`.
 
 ```bash
 make verify                                # judge every key since the earliest event
@@ -162,15 +162,17 @@ make verify ENVIRONMENT=dev AWS_REGION=ap-southeast-1
 
 A run key is judged once its period (hour `H:00`, or local midnight for daily pipelines) began at or after `SINCE` and its cutoff, watch window and 15 more minutes have passed; until then it is pending. Each tracked event type must appear as often as the scenario expects, in any order. Defect events (`RETRY_EXHAUSTED`, `SFN_TIMEOUT` and the like) fail a key; `EVALUATION_RELEASED` is listed but does not. The first output line shows the `SINCE` in use, then a table of judged keys per pipeline type and scenario.
 
+Check windows are the time a changing check held the stack in an odd state. Each is an object in the data bucket: `harness/open.json` while the check runs, then `harness/windows/<start ms>-<check>.json`. A key whose active time (10 minutes before its first delivery, or for a daily CDR key its local midnight, up to its settle time) overlaps a window naming its pipeline, plus 15 minutes after the window, is listed as `EXCLUDED` and not judged. A window that names no pipeline excludes no key.
+
 `SINCE` defaults to the earliest event in the table, which is right for a fresh deploy. After upgrading a stack that already has events, pass the upgrade time, so dates judged by the older release are left out. If the first hour after a deploy mismatches on `SLA_WARNING`, run again with `SINCE` set to the next full hour.
 
 The last line of the output is the result, with the exit code of `python -m harness.verify`:
 
 - `RESULT: OK` (0): every judged key matched, and each of the hourly, daily and banking types has at least one judged key
 - `RESULT: MISMATCH` (1): a key has missing, extra or defect events (this wins over `2`)
-- `RESULT: NOT JUDGED` (2): a pipeline type has no judged key yet
+- `RESULT: NOT JUDGED` (2): a pipeline type has no judged key yet, or a check window is open (`a check window is open: <check> since <time>`)
 
-A usage error (a bad or future `SINCE`, no `AWS_REGION`) or an AWS error also exits 2, with a one line message and no `RESULT` line. `make` shows the code as `Error 1` or `Error 2` but itself returns 2 for both, so read the `RESULT` line rather than the exit status of `make verify`.
+A usage error (a bad or future `SINCE`, no `AWS_REGION`), a rollup function without the two variables, a window object that does not parse, or an AWS error also exits 2, with a one line message and no `RESULT` line. `make` shows the code as `Error 1` or `Error 2` but itself returns 2 for both, so read the `RESULT` line rather than the exit status of `make verify`.
 
 An hourly key is judged about 3 hours after its hour begins. A daily key is judged only after the feed's next local midnight plus up to 32 hours, so plan on two days after a deploy before every type has a judged key.
 

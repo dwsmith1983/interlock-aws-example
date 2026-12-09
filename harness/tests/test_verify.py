@@ -111,18 +111,12 @@ def test_late_key_judged_by_its_tracked_event_counts(added, state, extra, defect
     assert ("silver-cdr-hour-nyc 2026-12-08T21" in out.getvalue()) == (state == "mismatch" or bool(released))
 
 
-def test_fail_once_key_with_no_job_failed_is_explained_not_a_defect():
+def test_fail_once_key_with_no_job_failed_is_a_mismatch():
     k, evs = exported("lon", "2026-12-09T02")
-    without = [e for e in evs if e.type != "JOB_FAILED"]
-    v = judged(k, without, marker_used=True)
-    assert v.state == "explained"
-    assert "fail-once marker was already used" in v.note
-    out = io.StringIO()
-    assert hv.report([v, ok(DAILY[0]), ok(DAILY[1])], out) == 0
-    assert "explained: 1" in out.getvalue()
-    unchecked = judged(k, without)
-    assert (unchecked.state, unchecked.note) == ("mismatch", "fail-once marker not checked")
-    assert judged(k, without, marker_used=False).state == "mismatch"
+    assert judged(k, evs).state == "ok"
+    v = judged(k, [e for e in evs if e.type != "JOB_FAILED"])
+    assert (v.state, v.missing, v.extra, v.note) == ("mismatch", Counter({"JOB_FAILED": 1}), Counter(), "")
+    assert hv.JUDGED == ("ok", "mismatch")
 
 
 @pytest.mark.parametrize("template", sorted(TIMINGS))
@@ -169,11 +163,11 @@ def test_report_exits_1_on_a_mismatch_0_when_all_ok_2_when_nothing_judged():
     all_ok = [ok(t) for t in sorted(TIMINGS)]
     bad = judged(*exported("lax", "2026-12-08T19"))
     day = find(DAILY[0], "fail-once")
-    unchecked = judged(day, events(day, ["JOB_COMPLETED", "SLA_MET"]))
+    no_failure = judged(day, events(day, ["JOB_COMPLETED", "SLA_MET"]))
     assert result(all_ok) == (0, "RESULT: OK")
     assert result([*all_ok, bad]) == (1, "RESULT: MISMATCH")
     assert result([bad]) == (1, "RESULT: MISMATCH")
-    assert result([ok(HOURLY), unchecked, ok(DAILY[1])]) == (1, "RESULT: MISMATCH")
+    assert result([ok(HOURLY), no_failure, ok(DAILY[1])]) == (1, "RESULT: MISMATCH")
     assert result([ok(HOURLY)]) == (2, "RESULT: NOT JUDGED")
     assert result([]) == (2, "RESULT: NOT JUDGED")
 
@@ -200,7 +194,7 @@ def run(monkeypatch, read):
                  "Query"), "AccessDeniedException"),
     (NoCredentialsError(), "NoCredentialsError"),
 ])
-def test_main_prints_only_the_code_of_an_aws_error(error, shown, monkeypatch, capsys):
+def test_main_prints_only_the_code_of_an_aws_error(error, shown, stack, monkeypatch, capsys):
     def read(*args):
         raise error
     assert run(monkeypatch, read) == 2
@@ -209,7 +203,7 @@ def test_main_prints_only_the_code_of_an_aws_error(error, shown, monkeypatch, ca
     assert "123456789012" not in err and "Unable to locate" not in err
 
 
-def test_main_counts_defect_events_that_match_no_key(monkeypatch, capsys):
+def test_main_counts_defect_events_that_match_no_key(stack, monkeypatch, capsys):
     stray = [Event("silver-cdr-hour-lax", "2026-12-08T10", t, at(5), "", {}) for t in ("RETRY_EXHAUSTED", "JOB_FAILED")]
     stray += [Event("", "", "INFRA_FAILURE", at(5), "", {}), Event("", "", "SFN_TIMEOUT", at(1), "", {})]
     assert run(monkeypatch, lambda *args: [*EXPORT, *stray]) == 1
