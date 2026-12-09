@@ -1,7 +1,7 @@
 module "interlock" {
   # Must match INTERLOCK_REF in the Makefile, which builds the Lambda zips
   # from the same commit (make check-interlock-ref).
-  source = "git::https://github.com/dwsmith1983/interlock.git//deploy/terraform?ref=586b784c895af78bdcbbe2b4dc50421ac0b62f7a"
+  source = "git::https://github.com/dwsmith1983/interlock.git//deploy/terraform?ref=483da4360347ff89e9ba2421c8067784c83ba222"
 
   # pipelines_path and mapping_file are written by make render, the only
   # source of pipeline IDs.
