@@ -1,4 +1,5 @@
-.PHONY: build-generator build-bronze build-interlock build-dashboard-api build-daily-sensor build-run-calendar build-rollup build-dashboard build-all tf-init tf-apply tf-destroy clean deploy restart-schedules test lint tf-check check-interlock-ref render check-configs verify
+.PHONY: build-generator build-bronze build-interlock build-dashboard-api build-daily-sensor build-run-calendar build-rollup build-dashboard build-all tf-init tf-apply tf-destroy clean deploy restart-schedules test lint tf-check check-interlock-ref render check-configs verify \
+	check-readonly check-watchdog-policy
 
 SHELL := bash
 
@@ -168,19 +169,34 @@ test:
 		pip install -q --root-user-action=ignore boto3==$(BOTO3_VERSION) pytest==$(PYTEST_VERSION) "moto[dynamodb,s3]==$(MOTO_VERSION)"; \
 		python -m pytest -q -p no:cacheprovider bronze_consumer generator pipelines lambdas/daily_sensor lambdas/run_calendar lambdas/rollup harness'
 
+# Runs python -m $(1) from harness/ in a container, with $(2) as more docker
+# flags. Credentials and ENVIRONMENT reach docker as variables by name, never
+# in the command; --init and exec let Ctrl-C reach Python.
+HARNESS = set -o pipefail; creds=$$(aws configure export-credentials --format env) && unset AWS_SESSION_TOKEN && \
+	eval "$$creds" && $(SRC_TAR) | $(DOCKER_RUN) --init -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY \
+	-e AWS_SESSION_TOKEN -e AWS_REGION=$(AWS_REGION) -e ENVIRONMENT $(2) $(PY_IMAGE) sh -c '$(UNPACK); \
+	pip install -q --root-user-action=ignore --disable-pip-version-check boto3==$(BOTO3_VERSION); \
+	exec python -m $(1) --environment "$$ENVIRONMENT"'
+HARNESS_TARGETS := verify check-readonly check-watchdog-policy
+READONLY_CHECKS := watchdog-policy
+$(HARNESS_TARGETS): export ENVIRONMENT := $(ENVIRONMENT)
+
 # Judges the events table against the scenario plan (harness/verify.py), with
-# reads only. Credentials, SINCE and ENVIRONMENT reach docker as variables by
-# name, never in the command; --init and exec let Ctrl-C reach Python. SINCE
-# (YYYY-MM-DDTHH:MM:SSZ) defaults to the earliest event.
+# reads only. SINCE (YYYY-MM-DDTHH:MM:SSZ), passed by name, defaults to the
+# earliest event.
 SINCE ?=
 verify: export SINCE := $(SINCE)
-verify: export ENVIRONMENT := $(ENVIRONMENT)
 verify:
-	@set -o pipefail; creds=$$(aws configure export-credentials --format env) && unset AWS_SESSION_TOKEN && \
-	eval "$$creds" && $(SRC_TAR) | $(DOCKER_RUN) --init -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY \
-		-e AWS_SESSION_TOKEN -e AWS_REGION=$(AWS_REGION) -e SINCE -e ENVIRONMENT $(PY_IMAGE) sh -c '$(UNPACK); \
-		pip install -q --root-user-action=ignore --disable-pip-version-check boto3==$(BOTO3_VERSION); \
-		exec python -m harness.verify --environment "$$ENVIRONMENT" --since "$$SINCE"'
+	@$(call HARNESS,harness.verify --since "$$SINCE",-e SINCE)
+
+# Live checks with read calls only (harness/readonly.py), one per target.
+check-watchdog-policy:
+	@$(call HARNESS,harness.check $(@:check-%=%))
+
+# The read-only checks in order in one container, stopping at the first failure
+# and running on past one not judged.
+check-readonly:
+	@$(call HARNESS,harness.check $(READONLY_CHECKS))
 
 lint:
 	set -o pipefail; $(SRC_TAR) | $(DOCKER_RUN) $(PY_IMAGE) sh -c '$(UNPACK); \
