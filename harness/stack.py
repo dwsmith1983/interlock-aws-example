@@ -21,3 +21,14 @@ def names(environment: str) -> Names:
 def pipeline_ids() -> tuple[str, ...]:
     """<template>-<feed>, as render.py names the pipelines."""
     return tuple(f"{template}-{feed}" for template in TIMINGS for feed in FEEDS)
+
+
+def discover(lambda_client, n: Names) -> tuple[str, str]:
+    """(bucket, control table) from the hourly rollup's variables; no other
+    value of its environment is kept or shown."""
+    function = f"{n.environment}-cdr-rollup-hour"
+    variables = lambda_client.get_function_configuration(FunctionName=function).get("Environment", {})
+    variables = variables.get("Variables", {})
+    if missing := [v for v in ("S3_BUCKET", "INTERLOCK_CONTROL_TABLE") if not variables.get(v)]:
+        raise ValueError(f"{function} has no {missing[0]} variable")
+    return variables["S3_BUCKET"], variables["INTERLOCK_CONTROL_TABLE"]
