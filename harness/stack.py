@@ -13,8 +13,21 @@ class Names:
 
     # Names from Interlock's deploy/terraform at INTERLOCK_REF.
     @property
+    def bus(self) -> str:
+        return f"{self.environment}-interlock-events"  # eventbridge.tf:2
+
+    @property
     def watchdog_role(self) -> str:
         return f"{self.environment}-interlock-watchdog"  # lambda.tf:54
+
+    def rule(self, suffix: str) -> str:
+        """alert-events, cw-alarm-alert, sns-<level> (eventbridge.tf:69, 253, 163)."""
+        return f"{self.environment}-interlock-{suffix}"
+
+    def rule_alarm(self, key: str) -> str:
+        """The FailedInvocations alarm of an alert rule (cloudwatch.tf:163): key
+        is alert_events, cw_alarm_alert or sns_<level> (cloudwatch.tf:27-41)."""
+        return f"{self.environment}-interlock-rule-{key}-failed-invocations"
 
 
 def names(environment: str) -> Names:

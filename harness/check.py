@@ -17,6 +17,8 @@ from harness.stack import names
 
 Check = Callable[[Env], Result]
 READ_ONLY: dict[str, Check] = {
+    "rule-dimensions": readonly.rule_dimensions,
+    "config-index": readonly.config_index,
     "watchdog-policy": readonly.watchdog_policy,
 }
 CHANGING: dict[str, Check] = {}

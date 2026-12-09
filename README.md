@@ -188,13 +188,17 @@ An hourly key is judged about 3 hours after its hour begins. A daily key is judg
 
 ### Read-only checks
 
-`make check-<name>` runs one live check against the deployed stack, in a container with the same credentials and `ENVIRONMENT` as `make verify`. Each prints what it did, what it expected and what it saw, then `OK <name>`, `FAILED <name>` or `NOT JUDGED <name>`. They make read calls only: IAM `ListRolePolicies`, `GetRolePolicy`, `ListAttachedRolePolicies`, `GetPolicy` and `GetPolicyVersion`.
+`make check-<name>` runs one live check against the deployed stack, in a container with the same credentials and `ENVIRONMENT` as `make verify`. Each prints what it did, what it expected and what it saw, then `OK <name>`, `FAILED <name>` or `NOT JUDGED <name>`. They make read calls only: CloudWatch `ListMetrics` and `DescribeAlarms`, EventBridge `ListRules`, IAM `ListRolePolicies`, `GetRolePolicy`, `ListAttachedRolePolicies`, `GetPolicy` and `GetPolicyVersion`, Lambda `GetFunctionConfiguration` and DynamoDB `Query`.
 
 ```bash
 make check-readonly            # every read-only check in order, stopping at the first failure
+make check-rule-dimensions
+make check-config-index
 make check-watchdog-policy
 ```
 
+- `check-rule-dimensions`: each alert rule (`{env}-interlock-alert-events`, `-cw-alarm-alert` and `-sns-<level>`) has its alarm on `AWS/Events` `FailedInvocations`, with the dimensions CloudWatch lists for the rule's `TriggeredRules` metric (`EventBusName` and `RuleName` on Interlock's bus, `RuleName` alone on the default bus). CloudWatch lists a metric only once the rule has matched an event in the last two weeks. A rule with no metric yet is listed and not checked, and the output says how many rules matched; when none was, the check is `NOT JUDGED`.
+- `check-config-index`: the `live` index of the control table (named by the rollup function, as for `make verify`) holds exactly the 15 rendered pipelines. `make verify` covers `CONFIG_INVALID` events.
 - `check-watchdog-policy`: no `Allow` statement in the inline or attached policies of the `{env}-interlock-watchdog` role matches `dynamodb:Scan`, counting `dynamodb:*`, `*` and `NotAction`. It names the policy and statement that matched and never prints a whole policy.
 
 `python -m harness.check` exits 1 at the first check that failed, which stops the rest. Otherwise it exits 2 when a check was not judged (the later checks still run), for an unknown check, a check that changes the stack run without `CONFIRM=1`, a usage error or an AWS error (shown as the call and the error code only), and 0 when every check passed.
