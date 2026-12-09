@@ -20,6 +20,11 @@ class Names:
     def watchdog_role(self) -> str:
         return f"{self.environment}-interlock-watchdog"  # lambda.tf:54
 
+    @property
+    def alarm_prefix(self) -> str:
+        """Every Interlock alarm's name starts with it (cloudwatch.tf:63-190, eventbridge.tf:211)."""
+        return f"{self.environment}-interlock-"
+
     def rule(self, suffix: str) -> str:
         """alert-events, cw-alarm-alert, sns-<level> (eventbridge.tf:69, 253, 163)."""
         return f"{self.environment}-interlock-{suffix}"

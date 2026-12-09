@@ -1,5 +1,6 @@
 .PHONY: build-generator build-bronze build-interlock build-dashboard-api build-daily-sensor build-run-calendar build-rollup build-dashboard build-all tf-init tf-apply tf-destroy clean deploy restart-schedules test lint tf-check check-interlock-ref render check-configs verify \
-	check-readonly check-rule-dimensions check-config-index check-watchdog-policy
+	check-readonly check-rule-dimensions check-config-index check-watchdog-policy check-alarm-history check-read-capacity \
+	check-sns-topics
 
 SHELL := bash
 
@@ -170,27 +171,27 @@ test:
 		python -m pytest -q -p no:cacheprovider bronze_consumer generator pipelines lambdas/daily_sensor lambdas/run_calendar lambdas/rollup harness'
 
 # Runs python -m $(1) from harness/ in a container, with $(2) as more docker
-# flags. Credentials and ENVIRONMENT reach docker as variables by name, never
-# in the command; --init and exec let Ctrl-C reach Python.
+# flags. Credentials, ENVIRONMENT and SINCE reach docker as variables by name,
+# never in the command; --init and exec let Ctrl-C reach Python. SINCE
+# (YYYY-MM-DDTHH:MM:SSZ) defaults to the earliest event.
 HARNESS = set -o pipefail; creds=$$(aws configure export-credentials --format env) && unset AWS_SESSION_TOKEN && \
 	eval "$$creds" && $(SRC_TAR) | $(DOCKER_RUN) --init -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY \
-	-e AWS_SESSION_TOKEN -e AWS_REGION=$(AWS_REGION) -e ENVIRONMENT $(2) $(PY_IMAGE) sh -c '$(UNPACK); \
+	-e AWS_SESSION_TOKEN -e AWS_REGION=$(AWS_REGION) -e ENVIRONMENT -e SINCE $(2) $(PY_IMAGE) sh -c '$(UNPACK); \
 	pip install -q --root-user-action=ignore --disable-pip-version-check boto3==$(BOTO3_VERSION); \
-	exec python -m $(1) --environment "$$ENVIRONMENT"'
-HARNESS_TARGETS := verify check-readonly check-rule-dimensions check-config-index check-watchdog-policy
-READONLY_CHECKS := rule-dimensions config-index watchdog-policy
+	exec python -m $(1) --environment "$$ENVIRONMENT" --since "$$SINCE"'
+READONLY_CHECKS := rule-dimensions config-index watchdog-policy alarm-history read-capacity sns-topics
+HARNESS_TARGETS := verify check-readonly $(READONLY_CHECKS:%=check-%)
+SINCE ?=
 $(HARNESS_TARGETS): export ENVIRONMENT := $(ENVIRONMENT)
+$(HARNESS_TARGETS): export SINCE := $(SINCE)
 
 # Judges the events table against the scenario plan (harness/verify.py), with
-# reads only. SINCE (YYYY-MM-DDTHH:MM:SSZ), passed by name, defaults to the
-# earliest event.
-SINCE ?=
-verify: export SINCE := $(SINCE)
+# reads only.
 verify:
-	@$(call HARNESS,harness.verify --since "$$SINCE",-e SINCE)
+	@$(call HARNESS,harness.verify)
 
 # Live checks with read calls only (harness/readonly.py), one per target.
-check-rule-dimensions check-config-index check-watchdog-policy:
+$(READONLY_CHECKS:%=check-%):
 	@$(call HARNESS,harness.check $(@:check-%=%))
 
 # The read-only checks in order in one container, stopping at the first failure

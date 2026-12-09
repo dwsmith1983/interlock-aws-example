@@ -25,6 +25,7 @@ class Env:
     resource: Callable[[str], object]  # boto3 resource by service name
     now: Callable[[], datetime]
     sleep: Callable[[float], None]
+    since: datetime | None = None  # SINCE as given; None for the earliest event
 
 
 def show(r: Result, out: TextIO) -> None:

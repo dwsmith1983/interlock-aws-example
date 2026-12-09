@@ -1,10 +1,13 @@
 """The check runner: refusals, unknown names, printing, AWS_REGION and exit codes."""
 import io
+from datetime import UTC, datetime
 
 import pytest
 from botocore.exceptions import ClientError
 
 import harness.check as hc
+from harness.env import Env
+from harness.stack import names
 
 
 def test_changing_check_refuses_without_confirm(monkeypatch, capsys):
@@ -68,3 +71,20 @@ def test_main_runs_past_not_judged_stops_at_a_failure_and_hides_aws_messages(mon
     assert run("ok", "denied") == 2
     err = capsys.readouterr().err
     assert "ListRolePolicies AccessDenied" in err and "secret detail" not in err
+
+
+def test_read_only_checks_run_in_the_make_order():
+    assert list(hc.READ_ONLY) == ["rule-dimensions", "config-index", "watchdog-policy",
+                                  "alarm-history", "read-capacity", "sns-topics"]
+
+
+def test_since_reaches_the_checks_and_a_later_since_is_refused(monkeypatch, capsys):
+    seen = []
+    now = datetime(2026, 12, 9, 6, tzinfo=UTC)
+    monkeypatch.setattr(hc, "make_env", lambda environment: Env(names("dev"), "us-east-1", None, None, lambda: now, None))
+    monkeypatch.setattr(hc, "READ_ONLY", {"c": lambda env: seen.append(env.since) or hc.Result("c", (), "", "", True)})
+    assert hc.main(["c", "--environment", "dev", "--since", "2026-12-09T07:00:00Z"]) == 2
+    assert "later than now" in capsys.readouterr().err and seen == []
+    assert hc.main(["c", "--environment", "dev", "--since", "2026-12-09T02:00:00Z"]) == 0
+    assert hc.main(["c", "--environment", "dev", "--since", ""]) == 0
+    assert seen == [datetime(2026, 12, 9, 2, tzinfo=UTC), None]

@@ -1,6 +1,7 @@
 """Read-only live checks against moto, with the exported control rows."""
 import json
-from datetime import UTC, datetime
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 
 import boto3
 import pytest
@@ -8,7 +9,10 @@ from botocore.stub import Stubber
 
 from harness import readonly as ro
 from harness.env import Env
+from harness.events import parse_event
 from harness.stack import names
+from harness.tests.conftest import KEYS, rows
+from harness.windows import Window
 
 NOW = datetime(2026, 12, 9, 3, 30, tzinfo=UTC)
 ROLE = "dev-interlock-watchdog"
@@ -179,3 +183,185 @@ def test_config_index_fails_on_a_missing_id(found):
     r = ro.config_index(env())
     assert not r.ok
     assert r.saw == "missing banking-close-tyo"
+
+
+EXPORT = [e for r in rows("events.jsonl") if (e := parse_event(r))]
+ALARMS = sorted((e for e in EXPORT if e.type == "INFRA_ALARM"), key=lambda e: e.at)
+FIRST, LATE = ALARMS[0].at, datetime(2026, 12, 9, 4, 30, tzinfo=UTC)
+SNS_HIGH = "dev-interlock-rule-sns_high-failed-invocations at 2026-12-09T03:07:28Z"
+DLQ = "dev-interlock-dlq-alert-depth"
+
+
+def item(name, t, state="OK"):
+    return {"AlarmName": name, "AlarmType": "MetricAlarm", "Timestamp": t, "HistoryItemType": "StateUpdate",
+            "HistorySummary": f"Alarm updated to {state}", "HistoryData": json.dumps({"newState": {"stateValue": state}})}
+
+
+HISTORY = [item(name, e.at + timedelta(milliseconds=400), rest.split(" ", 1)[0])
+           for e in ALARMS for name, _, rest in [e.message.partition(": ")]]
+
+
+def test_match_transitions_pairs_each_history_item_with_one_row():
+    assert ro.match_transitions(HISTORY, ALARMS) == ([], [])
+
+
+def test_unrecorded_transition_is_listed():
+    assert ro.match_transitions(HISTORY, ALARMS[1:]) == ([SNS_HIGH], [])
+
+
+def test_transition_recorded_twice_is_listed():
+    assert ro.match_transitions(HISTORY, [*ALARMS, ALARMS[0]]) == ([], [f"{SNS_HIGH} x2"])
+
+
+def test_row_time_may_be_one_second_off_the_transition_with_the_same_state():
+    name, row = HISTORY[0]["AlarmName"], ALARMS[0]
+    for ms, matched in ((0, True), (1999, True), (-1000, True), (2000, False), (-1001, False)):
+        unrecorded, _ = ro.match_transitions([item(name, row.at + timedelta(milliseconds=ms))], [row])
+        assert (unrecorded == []) is matched, ms
+    assert ro.match_transitions([item(name, row.at, "ALARM")], [row]) == ([SNS_HIGH], [])
+
+
+@pytest.fixture
+def loaded(stack, control, monkeypatch):
+    """The exported events and control rows and the data bucket, found through a stubbed discover."""
+    monkeypatch.setattr(ro, "discover", lambda client, n: ("data", control.name))
+    return stack
+
+
+def stubbed(cw, now=NOW):
+    return replace(env(lambda s: cw if s == "cloudwatch" else boto3.client(s)), now=lambda: now)
+
+
+def history_env(history):
+    cw = boto3.client("cloudwatch")
+    stub = Stubber(cw)
+    stub.add_response("describe_alarm_history", {"AlarmHistoryItems": history},
+                      {"HistoryItemType": "StateUpdate", "StartDate": FIRST, "EndDate": LATE})
+    stub.activate()
+    return stubbed(cw, LATE)
+
+
+def test_alarm_history_passes_on_the_export_and_skips_other_and_recent_alarms(loaded):
+    extra = [item("prod-interlock-sfn-failures", FIRST + timedelta(minutes=5)), item(DLQ, LATE - timedelta(minutes=5))]
+    r = ro.alarm_history(history_env([*HISTORY, *extra]))
+    assert r.ok and r.judged, r.saw
+    assert r.did[0] == "SINCE 2026-12-09T03:07:28Z (the earliest event)"
+    assert r.saw == "18 transitions checked; 1 from the last 15 minutes not checked"
+
+
+def test_alarm_history_fails_on_a_transition_with_no_row(loaded):
+    r = ro.alarm_history(history_env([*HISTORY, item(DLQ, datetime(2026, 12, 9, 3, 40, tzinfo=UTC))]))
+    assert not r.ok
+    assert r.saw.startswith(f"not recorded: {DLQ} at 2026-12-09T03:40:00Z")
+
+
+def test_alarm_history_skips_a_transition_in_a_check_window_naming_the_alarm(loaded):
+    t = datetime(2026, 12, 9, 3, 40, tzinfo=UTC)
+    for alarms, ok in ((("dev-interlock-watchdog-heartbeat",), False), ((DLQ,), True)):
+        window = Window("stop-alerts", t - timedelta(minutes=10), t - timedelta(minutes=5), None, alarms)
+        boto3.client("s3").put_object(Bucket="data", Key="harness/windows/1-stop-alerts.json",
+                                      Body=json.dumps(window.to_json()))
+        r = ro.alarm_history(history_env([*HISTORY, item(DLQ, t)]))
+        assert r.ok is ok, r.saw
+    assert "1 in a check window not checked" in r.saw
+
+
+def test_since_checks_on_an_empty_events_table_are_not_judged(aws):
+    boto3.resource("dynamodb").create_table(
+        TableName="dev-interlock-events", BillingMode="PAY_PER_REQUEST", KeySchema=KEYS,
+        AttributeDefinitions=[{"AttributeName": n, "AttributeType": "S"} for n in ("PK", "SK")])
+    cw = boto3.client("cloudwatch")
+    Stubber(cw).activate()  # any CloudWatch call fails
+    for check in (ro.alarm_history, ro.sns_topics):
+        r = check(stubbed(cw))
+        assert r.ok and not r.judged
+        assert r.saw == "no events in dev-interlock-events, nothing to judge"
+
+
+def capacity_env(table_sums, index_sums):
+    cw = boto3.client("cloudwatch")
+    stub = Stubber(cw)
+    table = [{"Name": "TableName", "Value": "dev-interlock-control"}]
+    for dims, sums in ((table, table_sums), ([*table, {"Name": "GlobalSecondaryIndexName", "Value": "live"}], index_sums)):
+        stub.add_response("get_metric_statistics", {"Datapoints": [{"Timestamp": NOW, "Sum": s} for s in sums]},
+                          {"Namespace": "AWS/DynamoDB", "MetricName": "ConsumedReadCapacityUnits", "Dimensions": dims,
+                           "StartTime": NOW - timedelta(hours=1), "EndTime": NOW, "Period": 300, "Statistics": ["Sum"]})
+    stub.activate()
+    return stubbed(cw)
+
+
+def test_read_capacity_sums_the_hour_for_table_and_index(found):
+    r = ro.read_capacity(capacity_env([120.0, 30.5], [4.0]))
+    assert r.ok and r.judged
+    assert r.saw == "table dev-interlock-control 150.5 RCU, index live 4 RCU in the last hour"
+
+
+def test_read_capacity_with_no_datapoints_is_shown_not_failed(found):
+    r = ro.read_capacity(capacity_env([], []))
+    assert r.ok and r.judged
+    assert r.saw == "table dev-interlock-control no datapoints, index live no datapoints in the last hour"
+
+
+def sns_env(levels, now=LATE, missing=()):
+    """Level rules in moto, but those named in missing. Each level maps to its
+    Invocations and FailedInvocations sums, or None for no Invocations datapoints;
+    critical defaults to (0, 0)."""
+    events, cw = boto3.client("events"), boto3.client("cloudwatch")
+    events.create_event_bus(Name=BUS)
+    stub = Stubber(cw)
+    for level, sums in sorted({"critical": (0, 0), **levels}.items()):
+        rule = f"dev-interlock-sns-{level}"
+        if level in missing:
+            continue
+        events.put_rule(Name=rule, EventBusName=BUS, EventPattern=json.dumps({"source": ["interlock"]}))
+        on_rule = [{"Name": "EventBusName", "Value": BUS}, {"Name": "RuleName", "Value": rule}]
+        for metric, value in zip(("Invocations", "FailedInvocations"), sums or (None,)):
+            stub.add_response("get_metric_statistics",
+                              {"Datapoints": [] if value is None else [{"Timestamp": now, "Sum": value}]},
+                              {"Namespace": "AWS/Events", "MetricName": metric, "Dimensions": on_rule,
+                               "StartTime": FIRST, "EndTime": now, "Period": 3600, "Statistics": ["Sum"]})
+    stub.activate()
+    return stubbed(cw, now)
+
+
+def test_sns_topics_pass_when_invocations_equal_the_event_count(loaded):
+    r = ro.sns_topics(sns_env({"high": (6, 0)}))
+    assert r.ok and r.judged, r.saw
+    assert r.saw == ("critical: 0 invocations, 0 events (0 settled), 0 failed; "
+                     "high: 6 invocations, 6 events (6 settled), 0 failed")
+
+
+def test_sns_topics_fail_on_failed_invocations(loaded):
+    r = ro.sns_topics(sns_env({"high": (6, 1)}))
+    assert not r.ok
+    assert r.saw.endswith("FAILED: failed invocations")
+
+
+def test_sns_topics_fail_when_the_rule_saw_fewer_events(loaded):
+    r = ro.sns_topics(sns_env({"high": (5, 0)}))
+    assert not r.ok
+    assert r.saw.endswith("FAILED: fewer invocations than settled events")
+
+
+def test_sns_topics_leave_the_last_fifteen_minutes_to_metric_lag(loaded):
+    r = ro.sns_topics(sns_env({"high": (3, 0)}, now=datetime(2026, 12, 9, 4, 12, tzinfo=UTC)))
+    assert r.ok, r.saw
+    assert "6 events (3 settled)" in r.saw
+
+
+def test_sns_topics_fail_when_a_rule_with_settled_events_was_never_invoked(loaded):
+    r = ro.sns_topics(sns_env({"high": None}))
+    assert not r.ok
+    assert r.saw.endswith("high: FAILED: rule never invoked, 6 settled events")
+
+
+def test_sns_topics_level_with_no_invocations_and_no_events_is_not_judged(loaded):
+    r = ro.sns_topics(sns_env({"critical": None, "high": (6, 0)}))
+    assert r.ok and not r.judged, r.saw
+    assert r.saw.startswith("critical: no Invocations datapoints and no settled events, not judged; high: 6")
+
+
+def test_sns_topics_fail_when_a_level_has_no_rule(loaded):
+    r = ro.sns_topics(sns_env({"high": (6, 0)}, missing=("critical",)))
+    assert not r.ok
+    assert r.saw.startswith("critical: FAILED: no rule dev-interlock-sns-critical")
