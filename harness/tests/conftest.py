@@ -26,13 +26,26 @@ def aws(monkeypatch):
 
 
 @pytest.fixture
-def stack(aws, monkeypatch):
-    """Events table and data bucket, found by a stubbed discover."""
+def control(aws):
+    """The control table with its live index."""
+    t = boto3.resource("dynamodb").create_table(
+        TableName="dev-interlock-control", BillingMode="PAY_PER_REQUEST", KeySchema=KEYS,
+        AttributeDefinitions=[{"AttributeName": n, "AttributeType": "S"} for n in ("PK", "SK", "live")],
+        GlobalSecondaryIndexes=[{"IndexName": "live", "KeySchema": [{"AttributeName": "live", "KeyType": "HASH"}],
+                                 "Projection": {"ProjectionType": "ALL"}}])
+    for r in rows("control.jsonl"):
+        t.put_item(Item=r)
+    return t
+
+
+@pytest.fixture
+def stack(control, monkeypatch):
+    """Control table, events table and data bucket, found by a stubbed discover."""
     events = boto3.resource("dynamodb").create_table(
         TableName="dev-interlock-events", BillingMode="PAY_PER_REQUEST", KeySchema=KEYS,
         AttributeDefinitions=[{"AttributeName": n, "AttributeType": "S"} for n in ("PK", "SK")])
     for r in rows("events.jsonl"):
         events.put_item(Item=r)
     boto3.client("s3").create_bucket(Bucket="data")
-    monkeypatch.setattr(hv, "discover", lambda client, n: ("data", "dev-interlock-control"))
+    monkeypatch.setattr(hv, "discover", lambda client, n: ("data", control.name))
     return events

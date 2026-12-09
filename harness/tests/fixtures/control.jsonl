@@ -1,0 +1,253 @@
+{"PK": "INTERLOCK#MAPPING", "SK": "MAPPING", "mapping": "{\"calendars\":{},\"levels\":{\"critical\":{\"reminder\":\"30m\"},\"high\":{\"reminder\":\"2h\"},\"low\":{\"reminder\":\"2h\"},\"non-critical\":{\"reminder\":\"none\"}},\"pipelines\":{\"banking-close-lax\":{\"criticality\":\"critical\"},\"banking-close-lon\":{\"criticality\":\"critical\"},\"banking-close-nyc\":{\"criticality\":\"critical\"},\"banking-close-sin\":{\"criticality\":\"critical\"},\"banking-close-tyo\":{\"criticality\":\"critical\"},\"silver-cdr-day-lax\":{\"criticality\":\"high\"},\"silver-cdr-day-lon\":{\"criticality\":\"high\"},\"silver-cdr-day-nyc\":{\"criticality\":\"high\"},\"silver-cdr-day-sin\":{\"criticality\":\"high\"},\"silver-cdr-day-tyo\":{\"criticality\":\"high\"},\"silver-cdr-hour-lax\":{\"criticality\":\"high\"},\"silver-cdr-hour-lon\":{\"criticality\":\"high\"},\"silver-cdr-hour-nyc\":{\"criticality\":\"high\"},\"silver-cdr-hour-sin\":{\"criticality\":\"high\"},\"silver-cdr-hour-tyo\":{\"criticality\":\"high\"}}}"}
+{"PK": "PIPELINE#banking-close-lax", "SK": "CONFIG", "live": "CONFIG"}
+{"PK": "PIPELINE#banking-close-lax", "SK": "RUN#2026-12-09", "ttl": 1797649200}
+{"PK": "PIPELINE#banking-close-lon", "SK": "CONFIG", "live": "CONFIG"}
+{"PK": "PIPELINE#banking-close-lon", "SK": "RUN#2026-12-09", "ttl": 1797620400}
+{"PK": "PIPELINE#banking-close-lon", "SK": "RUN#2026-12-10", "ttl": 1797706800}
+{"PK": "PIPELINE#banking-close-nyc", "SK": "CONFIG", "live": "CONFIG"}
+{"PK": "PIPELINE#banking-close-nyc", "SK": "RUN#2026-12-09", "ttl": 1797638400}
+{"PK": "PIPELINE#banking-close-sin", "SK": "CONFIG", "live": "CONFIG"}
+{"PK": "PIPELINE#banking-close-sin", "SK": "RUN#2026-12-09", "ttl": 1797591600}
+{"PK": "PIPELINE#banking-close-sin", "SK": "RUN#2026-12-10", "ttl": 1797678000}
+{"PK": "PIPELINE#banking-close-tyo", "SK": "CONFIG", "live": "CONFIG"}
+{"PK": "PIPELINE#banking-close-tyo", "SK": "RUN#2026-12-09", "ttl": 1797588000}
+{"PK": "PIPELINE#banking-close-tyo", "SK": "RUN#2026-12-10", "ttl": 1797674400}
+{"PK": "PIPELINE#silver-cdr-day-lax", "SK": "CONFIG", "live": "CONFIG"}
+{"PK": "PIPELINE#silver-cdr-day-lax", "SK": "RUN#2026-12-08", "ttl": 1797591600}
+{"PK": "PIPELINE#silver-cdr-day-lax", "SK": "RUN#2026-12-09", "ttl": 1797678000}
+{"PK": "PIPELINE#silver-cdr-day-lax", "SK": "SENSOR#daily-status#2026-12-08", "data": {"all_hours_complete": false, "date": "2026-12-08", "updatedAt": 1796789113532}, "hours": ["19"], "ttl": 1797591600}
+{"PK": "PIPELINE#silver-cdr-day-lon", "SK": "CONFIG", "live": "CONFIG"}
+{"PK": "PIPELINE#silver-cdr-day-lon", "SK": "RUN#2026-12-09", "ttl": 1797649200}
+{"PK": "PIPELINE#silver-cdr-day-lon", "SK": "RUN#2026-12-10", "ttl": 1797735600}
+{"PK": "PIPELINE#silver-cdr-day-lon", "SK": "SENSOR#daily-status#2026-12-09", "data": {"all_hours_complete": false, "date": "2026-12-09", "updatedAt": 1796785931427}, "hours": ["02", "03"], "ttl": 1797649200}
+{"PK": "PIPELINE#silver-cdr-day-nyc", "SK": "CONFIG", "live": "CONFIG"}
+{"PK": "PIPELINE#silver-cdr-day-nyc", "SK": "RUN#2026-12-08", "ttl": 1797580800}
+{"PK": "PIPELINE#silver-cdr-day-nyc", "SK": "RUN#2026-12-09", "ttl": 1797667200}
+{"PK": "PIPELINE#silver-cdr-day-nyc", "SK": "SENSOR#daily-status#2026-12-08", "data": {"all_hours_complete": false, "date": "2026-12-08", "updatedAt": 1796785813276}, "hours": ["21", "22"], "ttl": 1797580800}
+{"PK": "PIPELINE#silver-cdr-day-sin", "SK": "CONFIG", "live": "CONFIG"}
+{"PK": "PIPELINE#silver-cdr-day-sin", "SK": "RUN#2026-12-09", "ttl": 1797620400}
+{"PK": "PIPELINE#silver-cdr-day-sin", "SK": "RUN#2026-12-10", "ttl": 1797706800}
+{"PK": "PIPELINE#silver-cdr-day-sin", "SK": "SENSOR#daily-status#2026-12-09", "data": {"all_hours_complete": false, "date": "2026-12-09", "updatedAt": 1796785813968}, "hours": ["10", "11"], "ttl": 1797620400}
+{"PK": "PIPELINE#silver-cdr-day-tyo", "SK": "CONFIG", "live": "CONFIG"}
+{"PK": "PIPELINE#silver-cdr-day-tyo", "SK": "RUN#2026-12-09", "ttl": 1797616800}
+{"PK": "PIPELINE#silver-cdr-day-tyo", "SK": "RUN#2026-12-10", "ttl": 1797703200}
+{"PK": "PIPELINE#silver-cdr-day-tyo", "SK": "SENSOR#daily-status#2026-12-09", "data": {"all_hours_complete": false, "date": "2026-12-09", "updatedAt": 1796785813648}, "hours": ["11", "12"], "ttl": 1797616800}
+{"PK": "PIPELINE#silver-cdr-hour-lax", "SK": "CONFIG", "live": "CONFIG"}
+{"PK": "PIPELINE#silver-cdr-hour-lax", "SK": "PROBLEM#2026-12-08T18#SENSOR_DEADLINE_EXPIRED", "count": 1, "firstSeen": "2026-12-09T03:52:01Z", "lastSent": "2026-12-09T03:52:01Z", "live": "PROBLEM", "schedule": "stream"}
+{"PK": "PIPELINE#silver-cdr-hour-lax", "SK": "RUN#2026-12-08T18", "ttl": 1797565800}
+{"PK": "PIPELINE#silver-cdr-hour-lax", "SK": "RUN#2026-12-08T19", "ttl": 1797569400}
+{"PK": "PIPELINE#silver-cdr-hour-lax", "SK": "RUN#2026-12-08T20", "ttl": 1797573000}
+{"PK": "PIPELINE#silver-cdr-hour-lax", "SK": "RUN#2026-12-08T21", "ttl": 1797576600}
+{"PK": "PIPELINE#silver-cdr-hour-lax", "SK": "RUN#2026-12-08T22", "ttl": 1797580200}
+{"PK": "PIPELINE#silver-cdr-hour-lax", "SK": "RUN#2026-12-08T23", "ttl": 1797583800}
+{"PK": "PIPELINE#silver-cdr-hour-lax", "SK": "RUN#2026-12-09T00", "ttl": 1797587400}
+{"PK": "PIPELINE#silver-cdr-hour-lax", "SK": "RUN#2026-12-09T01", "ttl": 1797591000}
+{"PK": "PIPELINE#silver-cdr-hour-lax", "SK": "RUN#2026-12-09T02", "ttl": 1797594600}
+{"PK": "PIPELINE#silver-cdr-hour-lax", "SK": "RUN#2026-12-09T03", "ttl": 1797598200}
+{"PK": "PIPELINE#silver-cdr-hour-lax", "SK": "RUN#2026-12-09T04", "ttl": 1797601800}
+{"PK": "PIPELINE#silver-cdr-hour-lax", "SK": "RUN#2026-12-09T05", "ttl": 1797605400}
+{"PK": "PIPELINE#silver-cdr-hour-lax", "SK": "RUN#2026-12-09T06", "ttl": 1797609000}
+{"PK": "PIPELINE#silver-cdr-hour-lax", "SK": "RUN#2026-12-09T07", "ttl": 1797612600}
+{"PK": "PIPELINE#silver-cdr-hour-lax", "SK": "RUN#2026-12-09T08", "ttl": 1797616200}
+{"PK": "PIPELINE#silver-cdr-hour-lax", "SK": "RUN#2026-12-09T09", "ttl": 1797619800}
+{"PK": "PIPELINE#silver-cdr-hour-lax", "SK": "RUN#2026-12-09T10", "ttl": 1797623400}
+{"PK": "PIPELINE#silver-cdr-hour-lax", "SK": "RUN#2026-12-09T11", "ttl": 1797627000}
+{"PK": "PIPELINE#silver-cdr-hour-lax", "SK": "RUN#2026-12-09T12", "ttl": 1797630600}
+{"PK": "PIPELINE#silver-cdr-hour-lax", "SK": "RUN#2026-12-09T13", "ttl": 1797634200}
+{"PK": "PIPELINE#silver-cdr-hour-lax", "SK": "RUN#2026-12-09T14", "ttl": 1797637800}
+{"PK": "PIPELINE#silver-cdr-hour-lax", "SK": "RUN#2026-12-09T15", "ttl": 1797641400}
+{"PK": "PIPELINE#silver-cdr-hour-lax", "SK": "RUN#2026-12-09T16", "ttl": 1797645000}
+{"PK": "PIPELINE#silver-cdr-hour-lax", "SK": "RUN#2026-12-09T17", "ttl": 1797648600}
+{"PK": "PIPELINE#silver-cdr-hour-lax", "SK": "RUN#2026-12-09T18", "ttl": 1797652200}
+{"PK": "PIPELINE#silver-cdr-hour-lax", "SK": "RUN#2026-12-09T19", "ttl": 1797655800}
+{"PK": "PIPELINE#silver-cdr-hour-lax", "SK": "RUN#2026-12-09T20", "ttl": 1797659400}
+{"PK": "PIPELINE#silver-cdr-hour-lax", "SK": "RUN#2026-12-09T21", "ttl": 1797663000}
+{"PK": "PIPELINE#silver-cdr-hour-lax", "SK": "RUN#2026-12-09T22", "ttl": 1797666600}
+{"PK": "PIPELINE#silver-cdr-hour-lax", "SK": "RUN#2026-12-09T23", "ttl": 1797670200}
+{"PK": "PIPELINE#silver-cdr-hour-lax", "SK": "SENSOR#first-sensor-arrival#2026-12-08T19", "data": {"arrivedAt": "2026-12-09T04:05:06Z"}, "ttl": 1799467506}
+{"PK": "PIPELINE#silver-cdr-hour-lax", "SK": "SENSOR#hourly-status#2026-12-08T18", "data": {"complete": false, "date": "2026-12-08", "hour": "18", "rows": 6, "updatedAt": 1796785805205}, "ttl": 1797565800}
+{"PK": "PIPELINE#silver-cdr-hour-lax", "SK": "SENSOR#hourly-status#2026-12-08T19", "data": {"complete": true, "date": "2026-12-08", "hour": "19", "rows": 10, "updatedAt": 1796789105299}, "ttl": 1797569400}
+{"PK": "PIPELINE#silver-cdr-hour-lax", "SK": "STOP_REMINDERS#2026-12-08T03#SENSOR_DEADLINE_EXPIRED", "by": "run-calendar", "why": "never scenario: no data comes for this run key"}
+{"PK": "PIPELINE#silver-cdr-hour-lax", "SK": "STOP_REMINDERS#2026-12-08T08#SENSOR_DEADLINE_EXPIRED", "by": "run-calendar", "why": "never scenario: no data comes for this run key"}
+{"PK": "PIPELINE#silver-cdr-hour-lax", "SK": "STOP_REMINDERS#2026-12-08T13#SENSOR_DEADLINE_EXPIRED", "by": "run-calendar", "why": "never scenario: no data comes for this run key"}
+{"PK": "PIPELINE#silver-cdr-hour-lax", "SK": "TRIGGER#stream#2026-12-08T18", "status": "FAILED_FINAL"}
+{"PK": "PIPELINE#silver-cdr-hour-lax", "SK": "TRIGGER#stream#2026-12-08T19", "completedAt": "2026-12-09T04:06:10Z", "slaVerdict": "SLA_MET", "startedAt": "2026-12-09T04:05:08Z", "status": "COMPLETED"}
+{"PK": "PIPELINE#silver-cdr-hour-lon", "SK": "CONFIG", "live": "CONFIG"}
+{"PK": "PIPELINE#silver-cdr-hour-lon", "SK": "RUN#2026-12-09T02", "ttl": 1797565800}
+{"PK": "PIPELINE#silver-cdr-hour-lon", "SK": "RUN#2026-12-09T03", "ttl": 1797569400}
+{"PK": "PIPELINE#silver-cdr-hour-lon", "SK": "RUN#2026-12-09T04", "ttl": 1797573000}
+{"PK": "PIPELINE#silver-cdr-hour-lon", "SK": "RUN#2026-12-09T05", "ttl": 1797576600}
+{"PK": "PIPELINE#silver-cdr-hour-lon", "SK": "RUN#2026-12-09T06", "ttl": 1797580200}
+{"PK": "PIPELINE#silver-cdr-hour-lon", "SK": "RUN#2026-12-09T07", "ttl": 1797583800}
+{"PK": "PIPELINE#silver-cdr-hour-lon", "SK": "RUN#2026-12-09T08", "ttl": 1797587400}
+{"PK": "PIPELINE#silver-cdr-hour-lon", "SK": "RUN#2026-12-09T09", "ttl": 1797591000}
+{"PK": "PIPELINE#silver-cdr-hour-lon", "SK": "RUN#2026-12-09T10", "ttl": 1797594600}
+{"PK": "PIPELINE#silver-cdr-hour-lon", "SK": "RUN#2026-12-09T11", "ttl": 1797598200}
+{"PK": "PIPELINE#silver-cdr-hour-lon", "SK": "RUN#2026-12-09T12", "ttl": 1797601800}
+{"PK": "PIPELINE#silver-cdr-hour-lon", "SK": "RUN#2026-12-09T13", "ttl": 1797605400}
+{"PK": "PIPELINE#silver-cdr-hour-lon", "SK": "RUN#2026-12-09T14", "ttl": 1797609000}
+{"PK": "PIPELINE#silver-cdr-hour-lon", "SK": "RUN#2026-12-09T15", "ttl": 1797612600}
+{"PK": "PIPELINE#silver-cdr-hour-lon", "SK": "RUN#2026-12-09T16", "ttl": 1797616200}
+{"PK": "PIPELINE#silver-cdr-hour-lon", "SK": "RUN#2026-12-09T17", "ttl": 1797619800}
+{"PK": "PIPELINE#silver-cdr-hour-lon", "SK": "RUN#2026-12-09T18", "ttl": 1797623400}
+{"PK": "PIPELINE#silver-cdr-hour-lon", "SK": "RUN#2026-12-09T19", "ttl": 1797627000}
+{"PK": "PIPELINE#silver-cdr-hour-lon", "SK": "RUN#2026-12-09T20", "ttl": 1797630600}
+{"PK": "PIPELINE#silver-cdr-hour-lon", "SK": "RUN#2026-12-09T21", "ttl": 1797634200}
+{"PK": "PIPELINE#silver-cdr-hour-lon", "SK": "RUN#2026-12-09T22", "ttl": 1797637800}
+{"PK": "PIPELINE#silver-cdr-hour-lon", "SK": "RUN#2026-12-09T23", "ttl": 1797641400}
+{"PK": "PIPELINE#silver-cdr-hour-lon", "SK": "RUN#2026-12-10T00", "ttl": 1797645000}
+{"PK": "PIPELINE#silver-cdr-hour-lon", "SK": "RUN#2026-12-10T01", "ttl": 1797648600}
+{"PK": "PIPELINE#silver-cdr-hour-lon", "SK": "RUN#2026-12-10T02", "ttl": 1797652200}
+{"PK": "PIPELINE#silver-cdr-hour-lon", "SK": "RUN#2026-12-10T03", "ttl": 1797655800}
+{"PK": "PIPELINE#silver-cdr-hour-lon", "SK": "RUN#2026-12-10T04", "ttl": 1797659400}
+{"PK": "PIPELINE#silver-cdr-hour-lon", "SK": "RUN#2026-12-10T05", "ttl": 1797663000}
+{"PK": "PIPELINE#silver-cdr-hour-lon", "SK": "RUN#2026-12-10T06", "ttl": 1797666600}
+{"PK": "PIPELINE#silver-cdr-hour-lon", "SK": "RUN#2026-12-10T07", "ttl": 1797670200}
+{"PK": "PIPELINE#silver-cdr-hour-lon", "SK": "RUN#2026-12-10T08", "ttl": 1797673800}
+{"PK": "PIPELINE#silver-cdr-hour-lon", "SK": "RUN#2026-12-10T09", "ttl": 1797677400}
+{"PK": "PIPELINE#silver-cdr-hour-lon", "SK": "RUN#2026-12-10T10", "ttl": 1797681000}
+{"PK": "PIPELINE#silver-cdr-hour-lon", "SK": "RUN#2026-12-10T11", "ttl": 1797684600}
+{"PK": "PIPELINE#silver-cdr-hour-lon", "SK": "RUN#2026-12-10T12", "ttl": 1797688200}
+{"PK": "PIPELINE#silver-cdr-hour-lon", "SK": "RUN#2026-12-10T13", "ttl": 1797691800}
+{"PK": "PIPELINE#silver-cdr-hour-lon", "SK": "RUN#2026-12-10T14", "ttl": 1797695400}
+{"PK": "PIPELINE#silver-cdr-hour-lon", "SK": "RUN#2026-12-10T15", "ttl": 1797699000}
+{"PK": "PIPELINE#silver-cdr-hour-lon", "SK": "RUN#2026-12-10T16", "ttl": 1797702600}
+{"PK": "PIPELINE#silver-cdr-hour-lon", "SK": "RUN#2026-12-10T17", "ttl": 1797706200}
+{"PK": "PIPELINE#silver-cdr-hour-lon", "SK": "RUN#2026-12-10T18", "ttl": 1797709800}
+{"PK": "PIPELINE#silver-cdr-hour-lon", "SK": "RUN#2026-12-10T19", "ttl": 1797713400}
+{"PK": "PIPELINE#silver-cdr-hour-lon", "SK": "RUN#2026-12-10T20", "ttl": 1797717000}
+{"PK": "PIPELINE#silver-cdr-hour-lon", "SK": "RUN#2026-12-10T21", "ttl": 1797720600}
+{"PK": "PIPELINE#silver-cdr-hour-lon", "SK": "RUN#2026-12-10T22", "ttl": 1797724200}
+{"PK": "PIPELINE#silver-cdr-hour-lon", "SK": "RUN#2026-12-10T23", "ttl": 1797727800}
+{"PK": "PIPELINE#silver-cdr-hour-lon", "SK": "SENSOR#first-sensor-arrival#2026-12-09T02", "data": {"arrivedAt": "2026-12-09T03:10:06Z"}, "ttl": 1799464206}
+{"PK": "PIPELINE#silver-cdr-hour-lon", "SK": "SENSOR#first-sensor-arrival#2026-12-09T03", "data": {"arrivedAt": "2026-12-09T04:05:06Z"}, "ttl": 1799467506}
+{"PK": "PIPELINE#silver-cdr-hour-lon", "SK": "SENSOR#hourly-status#2026-12-09T02", "data": {"complete": true, "date": "2026-12-09", "hour": "02", "rows": 10, "updatedAt": 1796785805222}, "ttl": 1797565800}
+{"PK": "PIPELINE#silver-cdr-hour-lon", "SK": "SENSOR#hourly-status#2026-12-09T03", "data": {"complete": true, "date": "2026-12-09", "hour": "03", "rows": 10, "updatedAt": 1796789105319}, "ttl": 1797569400}
+{"PK": "PIPELINE#silver-cdr-hour-lon", "SK": "TRIGGER#stream#2026-12-09T02", "completedAt": "2026-12-09T03:13:11Z", "slaVerdict": "SLA_MET", "startedAt": "2026-12-09T03:12:10Z", "status": "COMPLETED"}
+{"PK": "PIPELINE#silver-cdr-hour-lon", "SK": "TRIGGER#stream#2026-12-09T03", "completedAt": "2026-12-09T04:06:10Z", "slaVerdict": "SLA_MET", "startedAt": "2026-12-09T04:05:08Z", "status": "COMPLETED"}
+{"PK": "PIPELINE#silver-cdr-hour-nyc", "SK": "CONFIG", "live": "CONFIG"}
+{"PK": "PIPELINE#silver-cdr-hour-nyc", "SK": "RERUN_REQUEST#stream#2026-12-08T21", "reason": "late-data", "requestedAt": "2026-12-09T03:40:06Z", "ttl": 1799466006}
+{"PK": "PIPELINE#silver-cdr-hour-nyc", "SK": "RUN#2026-12-08T21", "ttl": 1797565800}
+{"PK": "PIPELINE#silver-cdr-hour-nyc", "SK": "RUN#2026-12-08T22", "ttl": 1797569400}
+{"PK": "PIPELINE#silver-cdr-hour-nyc", "SK": "RUN#2026-12-08T23", "ttl": 1797573000}
+{"PK": "PIPELINE#silver-cdr-hour-nyc", "SK": "RUN#2026-12-09T00", "ttl": 1797576600}
+{"PK": "PIPELINE#silver-cdr-hour-nyc", "SK": "RUN#2026-12-09T01", "ttl": 1797580200}
+{"PK": "PIPELINE#silver-cdr-hour-nyc", "SK": "RUN#2026-12-09T02", "ttl": 1797583800}
+{"PK": "PIPELINE#silver-cdr-hour-nyc", "SK": "RUN#2026-12-09T03", "ttl": 1797587400}
+{"PK": "PIPELINE#silver-cdr-hour-nyc", "SK": "RUN#2026-12-09T04", "ttl": 1797591000}
+{"PK": "PIPELINE#silver-cdr-hour-nyc", "SK": "RUN#2026-12-09T05", "ttl": 1797594600}
+{"PK": "PIPELINE#silver-cdr-hour-nyc", "SK": "RUN#2026-12-09T06", "ttl": 1797598200}
+{"PK": "PIPELINE#silver-cdr-hour-nyc", "SK": "RUN#2026-12-09T07", "ttl": 1797601800}
+{"PK": "PIPELINE#silver-cdr-hour-nyc", "SK": "RUN#2026-12-09T08", "ttl": 1797605400}
+{"PK": "PIPELINE#silver-cdr-hour-nyc", "SK": "RUN#2026-12-09T09", "ttl": 1797609000}
+{"PK": "PIPELINE#silver-cdr-hour-nyc", "SK": "RUN#2026-12-09T10", "ttl": 1797612600}
+{"PK": "PIPELINE#silver-cdr-hour-nyc", "SK": "RUN#2026-12-09T11", "ttl": 1797616200}
+{"PK": "PIPELINE#silver-cdr-hour-nyc", "SK": "RUN#2026-12-09T12", "ttl": 1797619800}
+{"PK": "PIPELINE#silver-cdr-hour-nyc", "SK": "RUN#2026-12-09T13", "ttl": 1797623400}
+{"PK": "PIPELINE#silver-cdr-hour-nyc", "SK": "RUN#2026-12-09T14", "ttl": 1797627000}
+{"PK": "PIPELINE#silver-cdr-hour-nyc", "SK": "RUN#2026-12-09T15", "ttl": 1797630600}
+{"PK": "PIPELINE#silver-cdr-hour-nyc", "SK": "RUN#2026-12-09T16", "ttl": 1797634200}
+{"PK": "PIPELINE#silver-cdr-hour-nyc", "SK": "RUN#2026-12-09T17", "ttl": 1797637800}
+{"PK": "PIPELINE#silver-cdr-hour-nyc", "SK": "RUN#2026-12-09T18", "ttl": 1797641400}
+{"PK": "PIPELINE#silver-cdr-hour-nyc", "SK": "RUN#2026-12-09T19", "ttl": 1797645000}
+{"PK": "PIPELINE#silver-cdr-hour-nyc", "SK": "RUN#2026-12-09T20", "ttl": 1797648600}
+{"PK": "PIPELINE#silver-cdr-hour-nyc", "SK": "RUN#2026-12-09T21", "ttl": 1797652200}
+{"PK": "PIPELINE#silver-cdr-hour-nyc", "SK": "RUN#2026-12-09T22", "ttl": 1797655800}
+{"PK": "PIPELINE#silver-cdr-hour-nyc", "SK": "RUN#2026-12-09T23", "ttl": 1797659400}
+{"PK": "PIPELINE#silver-cdr-hour-nyc", "SK": "SENSOR#first-sensor-arrival#2026-12-08T21", "data": {"arrivedAt": "2026-12-09T03:10:06Z"}, "ttl": 1799464206}
+{"PK": "PIPELINE#silver-cdr-hour-nyc", "SK": "SENSOR#first-sensor-arrival#2026-12-08T22", "data": {"arrivedAt": "2026-12-09T04:05:06Z"}, "ttl": 1799467506}
+{"PK": "PIPELINE#silver-cdr-hour-nyc", "SK": "SENSOR#hourly-status#2026-12-08T21", "data": {"complete": true, "date": "2026-12-08", "hour": "21", "rows": 10, "updatedAt": 1796787605157}, "straggler": "raw/cdr/feed=nyc/par_day=20261208/par_hour=21/straggler.json", "ttl": 1797565800}
+{"PK": "PIPELINE#silver-cdr-hour-nyc", "SK": "SENSOR#hourly-status#2026-12-08T22", "data": {"complete": true, "date": "2026-12-08", "hour": "22", "rows": 10, "updatedAt": 1796789105096}, "ttl": 1797569400}
+{"PK": "PIPELINE#silver-cdr-hour-nyc", "SK": "TRIGGER#stream#2026-12-08T21", "completedAt": "2026-12-09T03:41:10Z", "slaVerdict": "SLA_MET", "startedAt": "2026-12-09T03:40:08Z", "status": "COMPLETED"}
+{"PK": "PIPELINE#silver-cdr-hour-nyc", "SK": "TRIGGER#stream#2026-12-08T22", "completedAt": "2026-12-09T04:08:11Z", "slaVerdict": "SLA_MET", "startedAt": "2026-12-09T04:07:10Z", "status": "COMPLETED"}
+{"PK": "PIPELINE#silver-cdr-hour-sin", "SK": "CONFIG", "live": "CONFIG"}
+{"PK": "PIPELINE#silver-cdr-hour-sin", "SK": "RERUN_REQUEST#stream#2026-12-09T10", "reason": "late-data", "requestedAt": "2026-12-09T03:40:06Z", "ttl": 1799466006}
+{"PK": "PIPELINE#silver-cdr-hour-sin", "SK": "RUN#2026-12-09T10", "ttl": 1797565800}
+{"PK": "PIPELINE#silver-cdr-hour-sin", "SK": "RUN#2026-12-09T11", "ttl": 1797569400}
+{"PK": "PIPELINE#silver-cdr-hour-sin", "SK": "RUN#2026-12-09T12", "ttl": 1797573000}
+{"PK": "PIPELINE#silver-cdr-hour-sin", "SK": "RUN#2026-12-09T13", "ttl": 1797576600}
+{"PK": "PIPELINE#silver-cdr-hour-sin", "SK": "RUN#2026-12-09T14", "ttl": 1797580200}
+{"PK": "PIPELINE#silver-cdr-hour-sin", "SK": "RUN#2026-12-09T15", "ttl": 1797583800}
+{"PK": "PIPELINE#silver-cdr-hour-sin", "SK": "RUN#2026-12-09T16", "ttl": 1797587400}
+{"PK": "PIPELINE#silver-cdr-hour-sin", "SK": "RUN#2026-12-09T17", "ttl": 1797591000}
+{"PK": "PIPELINE#silver-cdr-hour-sin", "SK": "RUN#2026-12-09T18", "ttl": 1797594600}
+{"PK": "PIPELINE#silver-cdr-hour-sin", "SK": "RUN#2026-12-09T19", "ttl": 1797598200}
+{"PK": "PIPELINE#silver-cdr-hour-sin", "SK": "RUN#2026-12-09T20", "ttl": 1797601800}
+{"PK": "PIPELINE#silver-cdr-hour-sin", "SK": "RUN#2026-12-09T21", "ttl": 1797605400}
+{"PK": "PIPELINE#silver-cdr-hour-sin", "SK": "RUN#2026-12-09T22", "ttl": 1797609000}
+{"PK": "PIPELINE#silver-cdr-hour-sin", "SK": "RUN#2026-12-09T23", "ttl": 1797612600}
+{"PK": "PIPELINE#silver-cdr-hour-sin", "SK": "RUN#2026-12-10T00", "ttl": 1797616200}
+{"PK": "PIPELINE#silver-cdr-hour-sin", "SK": "RUN#2026-12-10T01", "ttl": 1797619800}
+{"PK": "PIPELINE#silver-cdr-hour-sin", "SK": "RUN#2026-12-10T02", "ttl": 1797623400}
+{"PK": "PIPELINE#silver-cdr-hour-sin", "SK": "RUN#2026-12-10T03", "ttl": 1797627000}
+{"PK": "PIPELINE#silver-cdr-hour-sin", "SK": "RUN#2026-12-10T04", "ttl": 1797630600}
+{"PK": "PIPELINE#silver-cdr-hour-sin", "SK": "RUN#2026-12-10T05", "ttl": 1797634200}
+{"PK": "PIPELINE#silver-cdr-hour-sin", "SK": "RUN#2026-12-10T06", "ttl": 1797637800}
+{"PK": "PIPELINE#silver-cdr-hour-sin", "SK": "RUN#2026-12-10T07", "ttl": 1797641400}
+{"PK": "PIPELINE#silver-cdr-hour-sin", "SK": "RUN#2026-12-10T08", "ttl": 1797645000}
+{"PK": "PIPELINE#silver-cdr-hour-sin", "SK": "RUN#2026-12-10T09", "ttl": 1797648600}
+{"PK": "PIPELINE#silver-cdr-hour-sin", "SK": "RUN#2026-12-10T10", "ttl": 1797652200}
+{"PK": "PIPELINE#silver-cdr-hour-sin", "SK": "RUN#2026-12-10T11", "ttl": 1797655800}
+{"PK": "PIPELINE#silver-cdr-hour-sin", "SK": "RUN#2026-12-10T12", "ttl": 1797659400}
+{"PK": "PIPELINE#silver-cdr-hour-sin", "SK": "RUN#2026-12-10T13", "ttl": 1797663000}
+{"PK": "PIPELINE#silver-cdr-hour-sin", "SK": "RUN#2026-12-10T14", "ttl": 1797666600}
+{"PK": "PIPELINE#silver-cdr-hour-sin", "SK": "RUN#2026-12-10T15", "ttl": 1797670200}
+{"PK": "PIPELINE#silver-cdr-hour-sin", "SK": "RUN#2026-12-10T16", "ttl": 1797673800}
+{"PK": "PIPELINE#silver-cdr-hour-sin", "SK": "RUN#2026-12-10T17", "ttl": 1797677400}
+{"PK": "PIPELINE#silver-cdr-hour-sin", "SK": "RUN#2026-12-10T18", "ttl": 1797681000}
+{"PK": "PIPELINE#silver-cdr-hour-sin", "SK": "RUN#2026-12-10T19", "ttl": 1797684600}
+{"PK": "PIPELINE#silver-cdr-hour-sin", "SK": "RUN#2026-12-10T20", "ttl": 1797688200}
+{"PK": "PIPELINE#silver-cdr-hour-sin", "SK": "RUN#2026-12-10T21", "ttl": 1797691800}
+{"PK": "PIPELINE#silver-cdr-hour-sin", "SK": "RUN#2026-12-10T22", "ttl": 1797695400}
+{"PK": "PIPELINE#silver-cdr-hour-sin", "SK": "RUN#2026-12-10T23", "ttl": 1797699000}
+{"PK": "PIPELINE#silver-cdr-hour-sin", "SK": "SENSOR#first-sensor-arrival#2026-12-09T10", "data": {"arrivedAt": "2026-12-09T03:10:07Z"}, "ttl": 1799464207}
+{"PK": "PIPELINE#silver-cdr-hour-sin", "SK": "SENSOR#first-sensor-arrival#2026-12-09T11", "data": {"arrivedAt": "2026-12-09T04:05:06Z"}, "ttl": 1799467506}
+{"PK": "PIPELINE#silver-cdr-hour-sin", "SK": "SENSOR#hourly-status#2026-12-09T10", "data": {"complete": true, "date": "2026-12-09", "hour": "10", "rows": 10, "updatedAt": 1796787605162}, "straggler": "raw/cdr/feed=sin/par_day=20261209/par_hour=10/straggler.json", "ttl": 1797565800}
+{"PK": "PIPELINE#silver-cdr-hour-sin", "SK": "SENSOR#hourly-status#2026-12-09T11", "data": {"complete": true, "date": "2026-12-09", "hour": "11", "rows": 10, "updatedAt": 1796789105038}, "ttl": 1797569400}
+{"PK": "PIPELINE#silver-cdr-hour-sin", "SK": "TRIGGER#stream#2026-12-09T10", "completedAt": "2026-12-09T03:41:11Z", "slaVerdict": "SLA_MET", "startedAt": "2026-12-09T03:40:08Z", "status": "COMPLETED"}
+{"PK": "PIPELINE#silver-cdr-hour-sin", "SK": "TRIGGER#stream#2026-12-09T11", "completedAt": "2026-12-09T04:08:11Z", "slaVerdict": "SLA_MET", "startedAt": "2026-12-09T04:07:10Z", "status": "COMPLETED"}
+{"PK": "PIPELINE#silver-cdr-hour-tyo", "SK": "CONFIG", "live": "CONFIG"}
+{"PK": "PIPELINE#silver-cdr-hour-tyo", "SK": "RERUN_REQUEST#stream#2026-12-09T11", "reason": "late-data", "requestedAt": "2026-12-09T03:40:06Z", "ttl": 1799466006}
+{"PK": "PIPELINE#silver-cdr-hour-tyo", "SK": "RUN#2026-12-09T11", "ttl": 1797565800}
+{"PK": "PIPELINE#silver-cdr-hour-tyo", "SK": "RUN#2026-12-09T12", "ttl": 1797569400}
+{"PK": "PIPELINE#silver-cdr-hour-tyo", "SK": "RUN#2026-12-09T13", "ttl": 1797573000}
+{"PK": "PIPELINE#silver-cdr-hour-tyo", "SK": "RUN#2026-12-09T14", "ttl": 1797576600}
+{"PK": "PIPELINE#silver-cdr-hour-tyo", "SK": "RUN#2026-12-09T15", "ttl": 1797580200}
+{"PK": "PIPELINE#silver-cdr-hour-tyo", "SK": "RUN#2026-12-09T16", "ttl": 1797583800}
+{"PK": "PIPELINE#silver-cdr-hour-tyo", "SK": "RUN#2026-12-09T17", "ttl": 1797587400}
+{"PK": "PIPELINE#silver-cdr-hour-tyo", "SK": "RUN#2026-12-09T18", "ttl": 1797591000}
+{"PK": "PIPELINE#silver-cdr-hour-tyo", "SK": "RUN#2026-12-09T19", "ttl": 1797594600}
+{"PK": "PIPELINE#silver-cdr-hour-tyo", "SK": "RUN#2026-12-09T20", "ttl": 1797598200}
+{"PK": "PIPELINE#silver-cdr-hour-tyo", "SK": "RUN#2026-12-09T21", "ttl": 1797601800}
+{"PK": "PIPELINE#silver-cdr-hour-tyo", "SK": "RUN#2026-12-09T22", "ttl": 1797605400}
+{"PK": "PIPELINE#silver-cdr-hour-tyo", "SK": "RUN#2026-12-09T23", "ttl": 1797609000}
+{"PK": "PIPELINE#silver-cdr-hour-tyo", "SK": "RUN#2026-12-10T00", "ttl": 1797612600}
+{"PK": "PIPELINE#silver-cdr-hour-tyo", "SK": "RUN#2026-12-10T01", "ttl": 1797616200}
+{"PK": "PIPELINE#silver-cdr-hour-tyo", "SK": "RUN#2026-12-10T02", "ttl": 1797619800}
+{"PK": "PIPELINE#silver-cdr-hour-tyo", "SK": "RUN#2026-12-10T03", "ttl": 1797623400}
+{"PK": "PIPELINE#silver-cdr-hour-tyo", "SK": "RUN#2026-12-10T04", "ttl": 1797627000}
+{"PK": "PIPELINE#silver-cdr-hour-tyo", "SK": "RUN#2026-12-10T05", "ttl": 1797630600}
+{"PK": "PIPELINE#silver-cdr-hour-tyo", "SK": "RUN#2026-12-10T06", "ttl": 1797634200}
+{"PK": "PIPELINE#silver-cdr-hour-tyo", "SK": "RUN#2026-12-10T07", "ttl": 1797637800}
+{"PK": "PIPELINE#silver-cdr-hour-tyo", "SK": "RUN#2026-12-10T08", "ttl": 1797641400}
+{"PK": "PIPELINE#silver-cdr-hour-tyo", "SK": "RUN#2026-12-10T09", "ttl": 1797645000}
+{"PK": "PIPELINE#silver-cdr-hour-tyo", "SK": "RUN#2026-12-10T10", "ttl": 1797648600}
+{"PK": "PIPELINE#silver-cdr-hour-tyo", "SK": "RUN#2026-12-10T11", "ttl": 1797652200}
+{"PK": "PIPELINE#silver-cdr-hour-tyo", "SK": "RUN#2026-12-10T12", "ttl": 1797655800}
+{"PK": "PIPELINE#silver-cdr-hour-tyo", "SK": "RUN#2026-12-10T13", "ttl": 1797659400}
+{"PK": "PIPELINE#silver-cdr-hour-tyo", "SK": "RUN#2026-12-10T14", "ttl": 1797663000}
+{"PK": "PIPELINE#silver-cdr-hour-tyo", "SK": "RUN#2026-12-10T15", "ttl": 1797666600}
+{"PK": "PIPELINE#silver-cdr-hour-tyo", "SK": "RUN#2026-12-10T16", "ttl": 1797670200}
+{"PK": "PIPELINE#silver-cdr-hour-tyo", "SK": "RUN#2026-12-10T17", "ttl": 1797673800}
+{"PK": "PIPELINE#silver-cdr-hour-tyo", "SK": "RUN#2026-12-10T18", "ttl": 1797677400}
+{"PK": "PIPELINE#silver-cdr-hour-tyo", "SK": "RUN#2026-12-10T19", "ttl": 1797681000}
+{"PK": "PIPELINE#silver-cdr-hour-tyo", "SK": "RUN#2026-12-10T20", "ttl": 1797684600}
+{"PK": "PIPELINE#silver-cdr-hour-tyo", "SK": "RUN#2026-12-10T21", "ttl": 1797688200}
+{"PK": "PIPELINE#silver-cdr-hour-tyo", "SK": "RUN#2026-12-10T22", "ttl": 1797691800}
+{"PK": "PIPELINE#silver-cdr-hour-tyo", "SK": "RUN#2026-12-10T23", "ttl": 1797695400}
+{"PK": "PIPELINE#silver-cdr-hour-tyo", "SK": "SENSOR#first-sensor-arrival#2026-12-09T11", "data": {"arrivedAt": "2026-12-09T03:10:06Z"}, "ttl": 1799464206}
+{"PK": "PIPELINE#silver-cdr-hour-tyo", "SK": "SENSOR#first-sensor-arrival#2026-12-09T12", "data": {"arrivedAt": "2026-12-09T04:05:06Z"}, "ttl": 1799467506}
+{"PK": "PIPELINE#silver-cdr-hour-tyo", "SK": "SENSOR#hourly-status#2026-12-09T11", "data": {"complete": true, "date": "2026-12-09", "hour": "11", "rows": 10, "updatedAt": 1796787605140}, "straggler": "raw/cdr/feed=tyo/par_day=20261209/par_hour=11/straggler.json", "ttl": 1797565800}
+{"PK": "PIPELINE#silver-cdr-hour-tyo", "SK": "SENSOR#hourly-status#2026-12-09T12", "data": {"complete": true, "date": "2026-12-09", "hour": "12", "rows": 10, "updatedAt": 1796789105880}, "ttl": 1797569400}
+{"PK": "PIPELINE#silver-cdr-hour-tyo", "SK": "TRIGGER#stream#2026-12-09T11", "completedAt": "2026-12-09T03:41:11Z", "slaVerdict": "SLA_MET", "startedAt": "2026-12-09T03:40:08Z", "status": "COMPLETED"}
+{"PK": "PIPELINE#silver-cdr-hour-tyo", "SK": "TRIGGER#stream#2026-12-09T12", "completedAt": "2026-12-09T04:08:11Z", "slaVerdict": "SLA_MET", "startedAt": "2026-12-09T04:07:10Z", "status": "COMPLETED"}

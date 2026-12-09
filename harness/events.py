@@ -20,6 +20,8 @@ class Event:
 # Partition keys besides the pipelines: CloudWatch alarms, and events with no pipeline ID.
 EXTRA_KEYS = ("INFRASTRUCTURE", "")
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+# The events a time causes (a watch window ending, a stop row) are in the table this long after it.
+SETTLE_MARGIN = timedelta(minutes=15)
 
 
 class Table(Protocol):
@@ -49,7 +51,7 @@ def read_events(table: Table, pipelines: Iterable[str], since: datetime, until: 
     out = []
     for pipeline in pipelines:
         condition = Key("PK").eq(f"PIPELINE#{pipeline}") & Key("SK").between(low, high)
-        for item in _pages(table, KeyConditionExpression=condition):
+        for item in pages(table, KeyConditionExpression=condition):
             if (e := parse_event(item)) is not None:
                 out.append(e)
     return out
@@ -65,7 +67,7 @@ def earliest_event(table: Table, pipelines: Iterable[str]) -> datetime | None:
     return min(first, default=None)
 
 
-def _pages(table: Table, **query: Any) -> Iterator[dict[str, Any]]:
+def pages(table: Table, **query: Any) -> Iterator[dict[str, Any]]:
     while True:
         page = table.query(**query)
         yield from page["Items"]

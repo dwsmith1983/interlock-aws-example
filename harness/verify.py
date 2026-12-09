@@ -1,6 +1,7 @@
 """make verify: the events table judged against the scenario plan, with
 reads only. A run key is judged once its period began at or after SINCE and
-its settle time has passed, unless a check window overlaps it."""
+its settle time has passed, unless a check window overlaps it. Assertions over
+events, open problems and alarms follow the keys."""
 import argparse
 import logging
 import os
@@ -16,7 +17,9 @@ from zoneinfo import ZoneInfo
 import boto3
 from botocore.exceptions import BotoCoreError, ClientError
 
-from harness.events import EXTRA_KEYS, Event, earliest_event, read_events
+from harness import assertions
+from harness.control import open_problems
+from harness.events import EXTRA_KEYS, SETTLE_MARGIN, Event, earliest_event, read_events
 from harness.stack import Names, discover, names, pipeline_ids
 from harness.windows import WINDOW_MARGIN, Window, read_windows
 from pipelines import scenario as plan
@@ -24,7 +27,6 @@ from pipelines.timing import FEEDS, TIMINGS
 
 log = logging.getLogger(__name__)
 
-SETTLE_MARGIN = timedelta(minutes=15)
 # The run calendar's first pass after apply plus two watchdog passes: a key's
 # SLA warning must come later than this after its period begins.
 CALENDAR_LAG = timedelta(minutes=70)
@@ -100,11 +102,13 @@ def planned(since: datetime, now: datetime) -> list[RunKey]:
 def active(k: RunKey) -> tuple[datetime, datetime]:
     """When a check can change the key's events: from shortly before its first
     delivery (a daily CDR key's hours land all day, so from its period start)
-    to its settle time."""
+    to its settle time, or for a never key to its reminders' stop time."""
     if k.template == plan.DAILY_CDR:
         start = period_start(k)
     else:
         start = plan.deliveries(k.template, k.feed, k.key)[0].at.astimezone(UTC) - ACTIVE_LEAD
+    if plan.scenario(k.template, k.feed, k.key) == "never":
+        return start, assertions.stop_at(k) + SETTLE_MARGIN + WINDOW_MARGIN
     return start, settled_at(k)
 
 
@@ -148,9 +152,10 @@ def _counts(c: Counter[str]) -> str:
     return ", ".join(f"{t} x{n}" for t, n in sorted(c.items()))
 
 
-def report(verdicts: Sequence[Verdict], out: TextIO, windows: Sequence[Window] = ()) -> int:
-    """Exit code: 1 on any mismatch, else 2 when a template has no judged key
-    or a check window is open, else 0."""
+def report(verdicts: Sequence[Verdict], out: TextIO, findings: Sequence[assertions.Finding] = (),
+           windows: Sequence[Window] = ()) -> int:
+    """Exit code: 1 on any mismatch or failed finding, else 2 when a template
+    has no judged key or a check window is open, else 0."""
     judged = [v for v in verdicts if v.state in JUDGED]
     counts = Counter((v.key.template, v.scenario) for v in judged)
     print("judged keys by template and scenario", file=out)
@@ -173,9 +178,13 @@ def report(verdicts: Sequence[Verdict], out: TextIO, windows: Sequence[Window] =
             print(f"  {v.key.pipeline} {v.key.key} x{v.released}", file=out)
     if unjudged := [t for t in TIMINGS if not any(counts[t, s] for s in plan.SCENARIOS)]:
         print("no judged keys yet for " + ", ".join(unjudged), file=out)
+    for f in findings:
+        ok = f"ok {f.name}" + (f" ({f.saw})" if f.saw else "")
+        print(ok if f.ok else f"FAILED {f.name}: expected {f.expected}; saw {f.saw}", file=out)
     for w in (still_open := [w for w in windows if w.end is None]):
         print(f"a check window is open: {w.check} since {w.start:%Y-%m-%dT%H:%M:%SZ}", file=out)
-    code = 1 if states["mismatch"] else 2 if unjudged or still_open else 0
+    failed = states["mismatch"] or not all(f.ok for f in findings)
+    code = 1 if failed else 2 if unjudged or still_open else 0
     print(f"RESULT: {RESULTS[code]}", file=out)
     return code
 
@@ -222,8 +231,8 @@ def main(argv: Sequence[str] | None = None, now: datetime | None = None) -> int:
 def _run(stack: Names, region: str, since: datetime | None, now: datetime) -> int:
     session = boto3.Session(region_name=region)
     db, s3 = session.resource("dynamodb"), session.client("s3")
-    bucket, _ = discover(session.client("lambda"), stack)
-    table = db.Table(stack.events_table)
+    bucket, control_name = discover(session.client("lambda"), stack)
+    table, control = db.Table(stack.events_table), db.Table(control_name)
     pipelines = (*pipeline_ids(), *EXTRA_KEYS)
     source = "given" if since else "the earliest event"
     if since is None and (since := earliest_event(table, pipelines)) is None:
@@ -235,7 +244,12 @@ def _run(stack: Names, region: str, since: datetime | None, now: datetime) -> in
     keys = {(v.key.pipeline, v.key.key) for v in verdicts}
     stray = sum(e.type in DEFECTS and e.at >= since and (e.pipeline, e.run_key) not in keys for e in events)
     print(f"{stray} defect events at or after SINCE match no judged or pending key")
-    return report(verdicts, sys.stdout, windows)
+    findings = [assertions.no_config_invalid(events),
+                assertions.problems_cleared(open_problems(control), verdicts, now),
+                assertions.reminders_bounded(events, verdicts, now),
+                assertions.reminders_stopped_once(events, verdicts, now),
+                assertions.no_unexpected_alarm(events, windows)]
+    return report(verdicts, sys.stdout, findings, windows)
 
 
 if __name__ == "__main__":
