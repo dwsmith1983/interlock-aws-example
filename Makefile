@@ -1,5 +1,5 @@
 .PHONY: build-generator build-bronze build-interlock build-dashboard-api build-daily-sensor build-run-calendar build-rollup build-dashboard build-all tf-init tf-apply tf-destroy clean deploy restart-schedules test lint tf-check check-interlock-ref render check-configs verify \
-	check-readonly check-watchdog-policy
+	check-readonly check-rule-dimensions check-config-index check-watchdog-policy
 
 SHELL := bash
 
@@ -177,8 +177,8 @@ HARNESS = set -o pipefail; creds=$$(aws configure export-credentials --format en
 	-e AWS_SESSION_TOKEN -e AWS_REGION=$(AWS_REGION) -e ENVIRONMENT $(2) $(PY_IMAGE) sh -c '$(UNPACK); \
 	pip install -q --root-user-action=ignore --disable-pip-version-check boto3==$(BOTO3_VERSION); \
 	exec python -m $(1) --environment "$$ENVIRONMENT"'
-HARNESS_TARGETS := verify check-readonly check-watchdog-policy
-READONLY_CHECKS := watchdog-policy
+HARNESS_TARGETS := verify check-readonly check-rule-dimensions check-config-index check-watchdog-policy
+READONLY_CHECKS := rule-dimensions config-index watchdog-policy
 $(HARNESS_TARGETS): export ENVIRONMENT := $(ENVIRONMENT)
 
 # Judges the events table against the scenario plan (harness/verify.py), with
@@ -190,7 +190,7 @@ verify:
 	@$(call HARNESS,harness.verify --since "$$SINCE",-e SINCE)
 
 # Live checks with read calls only (harness/readonly.py), one per target.
-check-watchdog-policy:
+check-rule-dimensions check-config-index check-watchdog-policy:
 	@$(call HARNESS,harness.check $(@:check-%=%))
 
 # The read-only checks in order in one container, stopping at the first failure

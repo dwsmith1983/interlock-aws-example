@@ -23,7 +23,7 @@ def test_unknown_check_lists_the_known_names(capsys):
     assert hc.main(["no-such-check", "--environment", "dev"]) == 2
     err = capsys.readouterr().err
     assert "no-such-check" in err
-    assert "watchdog-policy" in err
+    assert all(name in err for name in ("rule-dimensions", "config-index", "watchdog-policy"))
 
 
 def test_show_prints_did_expected_and_saw():
