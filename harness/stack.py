@@ -11,6 +11,11 @@ class Names:
     events_table: str
     control_table: str
 
+    # Names from Interlock's deploy/terraform at INTERLOCK_REF.
+    @property
+    def watchdog_role(self) -> str:
+        return f"{self.environment}-interlock-watchdog"  # lambda.tf:54
+
 
 def names(environment: str) -> Names:
     if not ENVIRONMENT_RE.fullmatch(environment):

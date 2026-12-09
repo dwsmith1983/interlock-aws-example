@@ -186,6 +186,19 @@ A usage error (a bad or future `SINCE`, no `AWS_REGION`), a rollup function with
 
 An hourly key is judged about 3 hours after its hour begins. A daily key is judged only after the feed's next local midnight plus up to 32 hours, so plan on two days after a deploy before every type has a judged key.
 
+### Read-only checks
+
+`make check-<name>` runs one live check against the deployed stack, in a container with the same credentials and `ENVIRONMENT` as `make verify`. Each prints what it did, what it expected and what it saw, then `OK <name>`, `FAILED <name>` or `NOT JUDGED <name>`. They make read calls only: IAM `ListRolePolicies`, `GetRolePolicy`, `ListAttachedRolePolicies`, `GetPolicy` and `GetPolicyVersion`.
+
+```bash
+make check-readonly            # every read-only check in order, stopping at the first failure
+make check-watchdog-policy
+```
+
+- `check-watchdog-policy`: no `Allow` statement in the inline or attached policies of the `{env}-interlock-watchdog` role matches `dynamodb:Scan`, counting `dynamodb:*`, `*` and `NotAction`. It names the policy and statement that matched and never prints a whole policy.
+
+`python -m harness.check` exits 1 at the first check that failed, which stops the rest. Otherwise it exits 2 when a check was not judged (the later checks still run), for an unknown check, a check that changes the stack run without `CONFIRM=1`, a usage error or an AWS error (shown as the call and the error code only), and 0 when every check passed.
+
 ### Teardown
 
 ```bash
