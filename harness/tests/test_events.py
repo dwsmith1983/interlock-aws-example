@@ -8,7 +8,14 @@ import boto3
 import pytest
 from moto import mock_aws
 
-from harness.events import EXTRA_KEYS, earliest_event, parse_event, read_events
+from harness.events import (
+    EXTRA_KEYS,
+    earliest_event,
+    parse_event,
+    parse_since,
+    read_events,
+    resolve_since,
+)
 from harness.stack import names, pipeline_ids
 
 FIXTURE = Path(__file__).parent / "fixtures" / "events.jsonl"
@@ -76,6 +83,7 @@ def test_parse_event_reads_the_exported_row_shape():
 def test_parse_event_keeps_an_infra_alarm_with_no_run_key():
     e = parse_event(row("INFRA_ALARM", "INFRASTRUCTURE"))
     assert (e.pipeline, e.run_key) == ("INFRASTRUCTURE", "")
+    assert e.criticality == "" and parse_event(row("SLA_BREACH")).criticality == "high"
     assert e.message.startswith("dev-interlock-")
 
 
@@ -116,3 +124,21 @@ def test_read_events_includes_a_row_at_exactly_until(table):
 
 def test_earliest_event_is_the_first_alarm_row(table):
     assert earliest_event(table, PIPELINES) == datetime(2026, 12, 9, 3, 7, 28, tzinfo=UTC)
+
+
+def test_parse_since_reads_utc_and_refuses_a_later_time():
+    now = datetime(2026, 12, 9, 6, tzinfo=UTC)
+    assert parse_since("", now) is None
+    assert parse_since("2026-12-09T03:00:00Z", now) == datetime(2026, 12, 9, 3, tzinfo=UTC)
+    with pytest.raises(ValueError, match="later than now"):
+        parse_since("2026-12-09T07:00:00Z", now)
+    with pytest.raises(ValueError, match="YYYY-MM-DDTHH:MM:SSZ"):
+        parse_since("2026-12-09T03:00:00+09:00", now)
+    with pytest.raises(ValueError, match="YYYY-MM-DDTHH:MM:SSZ"):
+        parse_since("2026-13-01T00:00:00Z", now)
+
+
+def test_resolve_since_defaults_to_the_earliest_event(table):
+    given = datetime(2026, 12, 9, 4, tzinfo=UTC)
+    assert resolve_since(given, table, PIPELINES) == (given, "given")
+    assert resolve_since(None, table, PIPELINES) == (datetime(2026, 12, 9, 3, 7, 28, tzinfo=UTC), "the earliest event")

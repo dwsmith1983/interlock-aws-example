@@ -4,7 +4,7 @@ CLOSED_PREFIX once it has restored."""
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -35,6 +35,12 @@ class Window:
         end, pipelines = data["end"], data["pipelines"]
         return cls(data["check"], _time(data["start"]), None if end is None else _time(end),
                    None if pipelines is None else tuple(pipelines), tuple(data["alarms"]))
+
+
+def holds_alarm(windows: Sequence[Window], alarm: str, at: datetime) -> bool:
+    """Whether a window naming the alarm covers the time, up to WINDOW_MARGIN
+    after it closed; an open window covers every time from its start."""
+    return any(alarm in w.alarms and w.start <= at <= (w.end or at) + WINDOW_MARGIN for w in windows)
 
 
 def read_windows(s3, bucket: str) -> list[Window]:

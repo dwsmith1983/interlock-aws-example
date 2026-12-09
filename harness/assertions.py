@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 
 from harness.control import Problem
 from harness.events import SETTLE_MARGIN, Event
-from harness.windows import WINDOW_MARGIN, Window
+from harness.windows import Window, holds_alarm
 from lambdas.run_calendar.handler import REMINDERS_BEFORE_STOP, stop_after
 from pipelines import scenario as plan
 
@@ -87,8 +87,7 @@ def no_unexpected_alarm(events: Sequence[Event], windows: Sequence[Window]) -> F
     for e in sorted((e for e in events if e.type == "INFRA_ALARM"), key=lambda e: e.at):
         name, _, rest = e.message.partition(": ")
         state = rest.split(" ", 1)[0]
-        if state == "OK" or any(name in w.alarms and w.start <= e.at <= (w.end or e.at) + WINDOW_MARGIN
-                                for w in windows):
+        if state == "OK" or holds_alarm(windows, name, e.at):
             continue
         if name.endswith(HEARTBEAT) and state == "ALARM":
             first, heartbeat_seen = not heartbeat_seen, True

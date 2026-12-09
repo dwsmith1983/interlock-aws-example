@@ -6,6 +6,7 @@ import os
 import sys
 import time
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from datetime import UTC, datetime
 
 import boto3
@@ -13,6 +14,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 
 from harness import readonly
 from harness.env import Env, Result, show
+from harness.events import SINCE_FORM, parse_since
 from harness.stack import names
 
 Check = Callable[[Env], Result]
@@ -20,6 +22,9 @@ READ_ONLY: dict[str, Check] = {
     "rule-dimensions": readonly.rule_dimensions,
     "config-index": readonly.config_index,
     "watchdog-policy": readonly.watchdog_policy,
+    "alarm-history": readonly.alarm_history,
+    "read-capacity": readonly.read_capacity,
+    "sns-topics": readonly.sns_topics,
 }
 CHANGING: dict[str, Check] = {}
 
@@ -50,6 +55,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("checks", nargs="+", metavar="check", help="run in order, stopping at the first that fails")
     parser.add_argument("--environment", required=True)
     parser.add_argument("--confirm", action="store_true", help="allow a check that changes the stack")
+    parser.add_argument("--since", default="", help=f"{SINCE_FORM}; the earliest event when empty")
     args = parser.parse_args(argv)
     known = READ_ONLY | CHANGING
     if unknown := [c for c in args.checks if c not in known]:
@@ -60,6 +66,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
     try:
         env, code = make_env(args.environment), 0
+        if args.since:
+            env = replace(env, since=parse_since(args.since, env.now()))
         for name in args.checks:
             show(r := run(name, env, args.confirm), sys.stdout)
             if not r.ok:

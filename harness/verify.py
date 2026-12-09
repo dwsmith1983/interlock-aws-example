@@ -5,7 +5,6 @@ events, open problems and alarms follow the keys."""
 import argparse
 import logging
 import os
-import re
 import sys
 from collections import Counter, defaultdict
 from collections.abc import Sequence
@@ -19,7 +18,15 @@ from botocore.exceptions import BotoCoreError, ClientError
 
 from harness import assertions
 from harness.control import open_problems
-from harness.events import EXTRA_KEYS, SETTLE_MARGIN, Event, earliest_event, read_events
+from harness.events import (
+    EXTRA_KEYS,
+    SETTLE_MARGIN,
+    SINCE_FORM,
+    Event,
+    parse_since,
+    read_events,
+    resolve_since,
+)
 from harness.stack import Names, discover, names, pipeline_ids
 from harness.windows import WINDOW_MARGIN, Window, read_windows
 from pipelines import scenario as plan
@@ -37,8 +44,6 @@ COMPARED = plan.TRACKED_EVENTS - DEFECTS - {RELEASED}
 JUDGED = ("ok", "mismatch")
 ACTIVE_LEAD = timedelta(minutes=10)
 RESULTS = ("OK", "MISMATCH", "NOT JUDGED")  # by exit code
-SINCE_FORM = "YYYY-MM-DDTHH:MM:SSZ"
-SINCE_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?Z")
 
 
 @dataclass(frozen=True)
@@ -189,25 +194,16 @@ def report(verdicts: Sequence[Verdict], out: TextIO, findings: Sequence[assertio
     return code
 
 
-def _since(text: str) -> datetime:
-    if not SINCE_RE.fullmatch(text):
-        raise ValueError(text)
-    return datetime.fromisoformat(text)
-
-
 def main(argv: Sequence[str] | None = None, now: datetime | None = None) -> int:
     parser = argparse.ArgumentParser(description="Judges the events table against the scenario plan.")
     parser.add_argument("--environment", required=True)
     parser.add_argument("--since", default="", help=f"{SINCE_FORM}; the earliest event when empty")
     args = parser.parse_args(argv)
-    try:
-        since = _since(args.since) if args.since else None
-    except ValueError:
-        print(f"SINCE must be UTC in the form {SINCE_FORM}, not {args.since!r}", file=sys.stderr)
-        return 2
     now = now or datetime.now(UTC)
-    if since and since > now:
-        print(f"SINCE {args.since} is later than now, {now:%Y-%m-%dT%H:%M:%SZ}", file=sys.stderr)
+    try:
+        since = parse_since(args.since, now)
+    except ValueError as e:
+        print(e, file=sys.stderr)
         return 2
     if not (region := os.environ.get("AWS_REGION")):
         print("AWS_REGION must be set", file=sys.stderr)
@@ -234,8 +230,8 @@ def _run(stack: Names, region: str, since: datetime | None, now: datetime) -> in
     bucket, control_name = discover(session.client("lambda"), stack)
     table, control = db.Table(stack.events_table), db.Table(control_name)
     pipelines = (*pipeline_ids(), *EXTRA_KEYS)
-    source = "given" if since else "the earliest event"
-    if since is None and (since := earliest_event(table, pipelines)) is None:
+    since, source = resolve_since(since, table, pipelines)
+    if since is None:
         print(f"no events in {stack.events_table}, nothing to judge")
         return 2
     print(f"SINCE {since:%Y-%m-%dT%H:%M:%SZ} ({source}), now {now:%Y-%m-%dT%H:%M:%SZ}")
