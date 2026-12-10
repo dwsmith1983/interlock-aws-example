@@ -209,7 +209,21 @@ make check-sns-topics
 
 `check-alarm-history` and `check-sns-topics` take `SINCE` as `make verify` does, defaulting to the earliest event; on an empty events table they are `NOT JUDGED`. Run `make check-readonly` before any check that changes the stack.
 
-`python -m harness.check` exits 1 at the first check that failed, which stops the rest. Otherwise it exits 2 when a check was not judged (the later checks still run), for an unknown check, a check that changes the stack run without `CONFIRM=1`, a usage error or an AWS error (shown as the call and the error code only), and 0 when every check passed.
+`python -m harness.check` exits 1 at the first check that failed, which stops the rest, or when a changing check could not put the stack back. Otherwise it exits 2 when a check was not judged (the later checks still run), for an unknown check, a check that changes the stack run without `CONFIRM=1` or while a check window is open, a usage error or an AWS error (shown as the call and the error code only), and 0 when every check passed.
+
+### Checks that change the stack
+
+Checks that change the stack put it in an odd state for a while to see Interlock handle it, then put it back. Each refuses to run without `CONFIRM=1`, which only their targets pass to the container. Run `make check-readonly` first.
+
+```bash
+make check-restore CONFIRM=1   # only after a check was killed, see below
+```
+
+Before its first change, a check writes `harness/open.json` to the data bucket with a put that fails when the object exists. The object is the lock (a second check is refused, exit 2, with "a check window is open"). Only once it holds the lock does the check read the state it will change and write it into the object. If that read refuses (for example, the state already looks changed), the check deletes the object and stops, exit 2, with nothing changed; if that delete fails, it says the lock is still held, exit 1. However the check ends (it passes, fails, or is stopped with Ctrl-C or `docker stop`), it puts that state back, with Ctrl-C and SIGTERM ignored until that is done, writes `harness/windows/<start ms>-<check>.json` with its start and end, and then deletes `harness/open.json`. `make verify` and `check-alarm-history` read both as check windows. Ctrl-C exits 130 with "stopped; if a check window is still open, run make check-restore CONFIRM=1"; a check stopped inside its window first prints "stopped; <check> is put back and its window closed" once it has put the state back. If putting the state back fails, or the window cannot be closed after it, `harness/open.json` stays, the error is printed with "run make check-restore CONFIRM=1", and the exit code is 1.
+
+Some stops skip the restore: a check killed outright (SIGKILL), a closed terminal (SIGHUP), a `docker stop` that runs past its 10 seconds and kills the container, or a laptop that sleeps and loses it. Each leaves `harness/open.json` behind with the stack still changed. `make check-restore CONFIRM=1` reads only that object, puts back what it recorded and closes the window. If the object holds no recorded state yet, the check stopped before any change, and it only deletes the object. With no `harness/open.json` it changes nothing.
+
+Besides the reads of the read-only checks, the window and `make check-restore` call S3 `PutObject` and `DeleteObject` under `harness/`, plus the writes of the restore for the check named in `harness/open.json`.
 
 ### Teardown
 
