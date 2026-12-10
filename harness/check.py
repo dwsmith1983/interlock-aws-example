@@ -12,7 +12,7 @@ from datetime import UTC, datetime
 import boto3
 from botocore.exceptions import BotoCoreError, ClientError
 
-from harness import readonly
+from harness import changing, readonly
 from harness.env import Env, Result, show
 from harness.events import SINCE_FORM, parse_since
 from harness.stack import names
@@ -26,7 +26,7 @@ READ_ONLY: dict[str, Check] = {
     "read-capacity": readonly.read_capacity,
     "sns-topics": readonly.sns_topics,
 }
-CHANGING: dict[str, Check] = {}
+CHANGING: dict[str, Check] = {"restore": changing.restore_open}
 
 
 def run(name: str, env: Env, confirm: bool) -> Result:
@@ -48,13 +48,15 @@ def make_env(environment: str) -> Env:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """1 at the first check that failed; else 2 when a check was not judged,
-    or on a refused or unknown check, a usage error or an AWS error; else 0.
+    """1 at the first check that failed, or when a restore failed; else 2 when
+    a check was not judged, or on a refused or unknown check, an open check
+    window, a usage error or an AWS error; else 0.
     A check not judged does not stop the ones after it."""
     parser = argparse.ArgumentParser(description="Runs live checks against the deployed stack.")
     parser.add_argument("checks", nargs="+", metavar="check", help="run in order, stopping at the first that fails")
     parser.add_argument("--environment", required=True)
-    parser.add_argument("--confirm", action="store_true", help="allow a check that changes the stack")
+    parser.add_argument("--confirm", action="store_true", default=os.environ.get("CONFIRM") == "1",
+                        help="allow a check that changes the stack; CONFIRM=1 sets it")
     parser.add_argument("--since", default="", help=f"{SINCE_FORM}; the earliest event when empty")
     args = parser.parse_args(argv)
     known = READ_ONLY | CHANGING
@@ -79,7 +81,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"AWS error: {e.operation_name} {e.response.get('Error', {}).get('Code', 'unknown')}", file=sys.stderr)
     except BotoCoreError as e:
         print(f"AWS error: {type(e).__name__}", file=sys.stderr)
-    except ValueError as e:
+    except KeyboardInterrupt:  # a window that closed has said so
+        print("stopped; if a check window is still open, run make check-restore CONFIRM=1", file=sys.stderr)
+        return 130
+    except changing.RestoreFailed as e:
+        print(e, file=sys.stderr)
+        return 1
+    except (ValueError, changing.CheckOpen) as e:
         print(e, file=sys.stderr)
     return 2
 

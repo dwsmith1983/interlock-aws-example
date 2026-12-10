@@ -1,6 +1,6 @@
 .PHONY: build-generator build-bronze build-interlock build-dashboard-api build-daily-sensor build-run-calendar build-rollup build-dashboard build-all tf-init tf-apply tf-destroy clean deploy restart-schedules test lint tf-check check-interlock-ref render check-configs verify \
 	check-readonly check-rule-dimensions check-config-index check-watchdog-policy check-alarm-history check-read-capacity \
-	check-sns-topics
+	check-sns-topics check-restore
 
 SHELL := bash
 
@@ -180,10 +180,13 @@ HARNESS = set -o pipefail; creds=$$(aws configure export-credentials --format en
 	pip install -q --root-user-action=ignore --disable-pip-version-check boto3==$(BOTO3_VERSION); \
 	exec python -m $(1) --environment "$$ENVIRONMENT" --since "$$SINCE"'
 READONLY_CHECKS := rule-dimensions config-index watchdog-policy alarm-history read-capacity sns-topics
-HARNESS_TARGETS := verify check-readonly $(READONLY_CHECKS:%=check-%)
+CHANGING_CHECKS := restore
+HARNESS_TARGETS := verify check-readonly $(READONLY_CHECKS:%=check-%) $(CHANGING_CHECKS:%=check-%)
 SINCE ?=
+CONFIRM ?=
 $(HARNESS_TARGETS): export ENVIRONMENT := $(ENVIRONMENT)
 $(HARNESS_TARGETS): export SINCE := $(SINCE)
+$(CHANGING_CHECKS:%=check-%): export CONFIRM := $(CONFIRM)
 
 # Judges the events table against the scenario plan (harness/verify.py), with
 # reads only.
@@ -198,6 +201,12 @@ $(READONLY_CHECKS:%=check-%):
 # and running on past one not judged.
 check-readonly:
 	@$(call HARNESS,harness.check $(READONLY_CHECKS))
+
+# Checks that change the stack (harness/changing.py), refused without
+# CONFIRM=1, which only these targets pass to the container. check-restore
+# puts back what a stopped check recorded in harness/open.json.
+$(CHANGING_CHECKS:%=check-%):
+	@$(call HARNESS,harness.check $(@:check-%=%),-e CONFIRM)
 
 lint:
 	set -o pipefail; $(SRC_TAR) | $(DOCKER_RUN) $(PY_IMAGE) sh -c '$(UNPACK); \

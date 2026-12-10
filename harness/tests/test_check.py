@@ -76,6 +76,17 @@ def test_main_runs_past_not_judged_stops_at_a_failure_and_hides_aws_messages(mon
 def test_read_only_checks_run_in_the_make_order():
     assert list(hc.READ_ONLY) == ["rule-dimensions", "config-index", "watchdog-policy",
                                   "alarm-history", "read-capacity", "sns-topics"]
+    assert list(hc.CHANGING) == ["restore"]
+
+
+def test_confirm_variable_allows_a_changing_check(monkeypatch):
+    ran = []
+    monkeypatch.setattr(hc, "make_env", lambda environment: None)
+    monkeypatch.setattr(hc, "CHANGING", {"c": lambda env: ran.append(env) or hc.Result("c", (), "", "", True)})
+    monkeypatch.setenv("CONFIRM", "yes")
+    assert hc.main(["c", "--environment", "dev"]) == 2 and ran == []
+    monkeypatch.setenv("CONFIRM", "1")
+    assert hc.main(["c", "--environment", "dev"]) == 0 and ran == [None]
 
 
 def test_since_reaches_the_checks_and_a_later_since_is_refused(monkeypatch, capsys):
