@@ -37,6 +37,14 @@ class Names:
     def alert_dlq(self) -> str:
         return f"{self.environment}-interlock-alert-dlq"  # alerting.tf:12
 
+    @property
+    def watchdog_rule(self) -> str:
+        return f"{self.environment}-interlock-watchdog"  # eventbridge.tf:13
+
+    @property
+    def heartbeat_alarm(self) -> str:
+        return f"{self.environment}-interlock-watchdog-heartbeat"  # cloudwatch.tf:190
+
     def dlq_alarm(self, key: str) -> str:
         """A DLQ's depth alarm (cloudwatch.tf:113): key is sr_control, sr_joblog,
         alert or event_sink (cloudwatch.tf:18-23)."""
