@@ -89,6 +89,10 @@ def invoking(invoked, calls, error=None):
 def stack(aws, monkeypatch):
     """The rollup function naming the bucket, the bucket, the event-sink, the events table, the DLQ and its alarm."""
     monkeypatch.setattr(ch, "RECEIVE_WAIT", 0)  # moto waits out a long poll in real time
+    session = boto3.Session()  # moto shows no RevisionId, which Lambda always returns: its update time stands in
+    session.events.register("after-call.lambda.GetFunctionConfiguration",
+                            lambda parsed, **kw: parsed.setdefault("RevisionId", parsed["LastModified"]))
+    monkeypatch.setattr(boto3, "DEFAULT_SESSION", session)
     role = boto3.client("iam").create_role(RoleName="r", AssumeRolePolicyDocument=json.dumps(TRUST))["Role"]["Arn"]
     rollup = {"S3_BUCKET": "data", "INTERLOCK_CONTROL_TABLE": "dev-interlock-control"}
     for name, variables in (("dev-cdr-rollup-hour", rollup), (SINK, VARIABLES)):
@@ -233,6 +237,23 @@ def test_check_restore_refuses_a_recorded_value_that_is_not_the_table(stack, rec
     assert variables() == MISSING and list(objects()) == [OPEN_KEY]
 
 
+def test_check_restore_changes_nothing_when_the_variables_cannot_be_read(stack):
+    boto3.client("lambda").update_function_configuration(FunctionName=SINK, Environment={"Variables": MISSING})
+    opened = Window(ch.SINK, START, None, None, (ALARM,))
+    boto3.client("s3").put_object(Bucket="data", Key=OPEN_KEY, Body=json.dumps(
+        {**opened.to_json(), "prior": {"events_table": "dev-interlock-events"}}))
+
+    def client(service):  # an Environment Error in place of the variables, as when they cannot be decrypted
+        c = boto3.client(service)
+        c.meta.events.register("after-call.lambda.GetFunctionConfiguration", lambda parsed, **kw: parsed.update(
+            Environment={"Error": {"ErrorCode": "AccessDeniedException"}}) if parsed["FunctionName"] == SINK else None)
+        return c
+
+    with pytest.raises(ch.RestoreFailed, match="restoring event-sink-dlq failed"):
+        ch.restore_open(replace(env(stack), client=client))
+    assert variables() == MISSING and list(objects()) == [OPEN_KEY]
+
+
 @pytest.mark.parametrize("error", [ClientError({"Error": {"Code": "TooManyRequestsException"}}, "Invoke"),
                                    EndpointConnectionError(endpoint_url="https://lambda.example")])
 def test_sink_counts_an_invoke_error_as_failed_and_leaves_the_message(stack, error):
@@ -278,3 +299,41 @@ def test_sink_stopped_during_the_hold_puts_the_table_back_and_replays_nothing(st
         ch.event_sink_dlq(replace(env(stack), client=invoking(invoked, calls)))
     assert variables() == VARIABLES and list(objects()) == [f"{CLOSED}event-sink-dlq.json"]
     assert not {"Invoke", "ReceiveMessage", "DeleteMessage"} & set(calls)
+
+
+def test_sink_updates_against_the_revision_it_read(stack):
+    sent = []
+
+    def client(service):
+        c = boto3.client(service)
+        c.meta.events.register("before-parameter-build.lambda.UpdateFunctionConfiguration",
+                               lambda params, **kw: sent.append(params.get("RevisionId")))
+        return c
+
+    read = boto3.client("lambda").get_function_configuration(FunctionName=SINK)["RevisionId"]
+    stack.tick = sink(stack, bodies=())
+    ch.event_sink_dlq(replace(env(stack), client=client))
+    assert sent[0] == read and None not in sent and len(sent) == 2
+
+
+def restore_over(live):
+    boto3.client("lambda").update_function_configuration(
+        FunctionName=SINK, Environment={"Variables": {**VARIABLES, "EVENTS_TABLE": live}})
+    opened = Window(ch.SINK, START, None, None, (ALARM, ERRORS))
+    boto3.client("s3").put_object(Bucket="data", Key=OPEN_KEY, Body=json.dumps(
+        {**opened.to_json(), "prior": {"events_table": "dev-interlock-events"}}))
+
+
+def test_check_restore_changes_nothing_when_the_table_is_already_back(stack):
+    restore_over("dev-interlock-events")
+    calls = []
+    assert ch.restore_open(replace(env(stack), client=invoking([], calls))).ok
+    assert "UpdateFunctionConfiguration" not in calls and variables() == VARIABLES
+    assert list(objects()) == [f"{CLOSED}event-sink-dlq.json"]
+
+
+def test_check_restore_refuses_when_the_table_is_neither_recorded_nor_missing(stack):
+    restore_over("another-table")
+    with pytest.raises(ch.RestoreFailed, match="restoring event-sink-dlq failed"):
+        ch.restore_open(env(stack))
+    assert variables()["EVENTS_TABLE"] == "another-table" and list(objects()) == [OPEN_KEY]
