@@ -25,6 +25,23 @@ class Names:
         """Every Interlock alarm's name starts with it (cloudwatch.tf:63-190, eventbridge.tf:211)."""
         return f"{self.environment}-interlock-"
 
+    @property
+    def alert_dispatcher(self) -> str:
+        return f"{self.environment}-interlock-alert-dispatcher"  # lambda.tf:111
+
+    @property
+    def alert_queue(self) -> str:
+        return f"{self.environment}-interlock-alerts"  # alerting.tf:21
+
+    @property
+    def alert_dlq(self) -> str:
+        return f"{self.environment}-interlock-alert-dlq"  # alerting.tf:12
+
+    def dlq_alarm(self, key: str) -> str:
+        """A DLQ's depth alarm (cloudwatch.tf:113): key is sr_control, sr_joblog,
+        alert or event_sink (cloudwatch.tf:18-23)."""
+        return f"{self.environment}-interlock-dlq-{key}-depth"
+
     def rule(self, suffix: str) -> str:
         """alert-events, cw-alarm-alert, sns-<level> (eventbridge.tf:69, 253, 163)."""
         return f"{self.environment}-interlock-{suffix}"

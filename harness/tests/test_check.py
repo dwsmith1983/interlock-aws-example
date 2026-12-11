@@ -76,7 +76,7 @@ def test_main_runs_past_not_judged_stops_at_a_failure_and_hides_aws_messages(mon
 def test_read_only_checks_run_in_the_make_order():
     assert list(hc.READ_ONLY) == ["rule-dimensions", "config-index", "watchdog-policy",
                                   "alarm-history", "read-capacity", "sns-topics"]
-    assert list(hc.CHANGING) == ["restore"]
+    assert list(hc.CHANGING) == ["throttled-alerts", "restore"]
 
 
 def test_confirm_variable_allows_a_changing_check(monkeypatch):
