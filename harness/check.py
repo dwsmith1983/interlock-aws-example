@@ -27,7 +27,8 @@ READ_ONLY: dict[str, Check] = {
     "sns-topics": readonly.sns_topics,
 }
 CHANGING: dict[str, Check] = {"throttled-alerts": changing.throttled_alerts,
-                              "watchdog-heartbeat": changing.watchdog_heartbeat, "restore": changing.restore_open}
+                              "watchdog-heartbeat": changing.watchdog_heartbeat,
+                              "event-sink-dlq": changing.event_sink_dlq, "restore": changing.restore_open}
 
 
 def run(name: str, env: Env, confirm: bool) -> Result:

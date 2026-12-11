@@ -45,10 +45,23 @@ class Names:
     def heartbeat_alarm(self) -> str:
         return f"{self.environment}-interlock-watchdog-heartbeat"  # cloudwatch.tf:190
 
+    @property
+    def event_sink(self) -> str:
+        return f"{self.environment}-interlock-event-sink"  # lambda.tf:85, EVENTS_TABLE at lambda.tf:98
+
+    @property
+    def event_sink_dlq(self) -> str:
+        return f"{self.environment}-interlock-event-sink-dlq"  # lambda.tf:610, its failure destination at lambda.tf:624
+
     def dlq_alarm(self, key: str) -> str:
         """A DLQ's depth alarm (cloudwatch.tf:113): key is sr_control, sr_joblog,
         alert or event_sink (cloudwatch.tf:18-23)."""
         return f"{self.environment}-interlock-dlq-{key}-depth"
+
+    def errors_alarm(self, key: str) -> str:
+        """A Lambda function's Errors alarm (cloudwatch.tf:63): key is stream_router,
+        orchestrator, sla_monitor, watchdog, event_sink or alert_dispatcher (cloudwatch.tf:8-15)."""
+        return f"{self.environment}-interlock-{key}-errors"
 
     def rule(self, suffix: str) -> str:
         """alert-events, cw-alarm-alert, sns-<level> (eventbridge.tf:69, 253, 163)."""
