@@ -8,11 +8,14 @@ import sys
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import replace
-from datetime import timedelta
+from datetime import datetime, timedelta
+from typing import Any
 
 from botocore.exceptions import BotoCoreError, ClientError
 
 from harness.env import Env, Result
+from harness.events import read_events
+from harness.readonly import ALARM_TIME_TOLERANCE, match_transitions
 from harness.stack import discover
 from harness.windows import CLOSED_PREFIX, OPEN_KEY, Window
 
@@ -26,6 +29,11 @@ DRAIN = timedelta(minutes=15)
 DRAIN_EVERY = timedelta(minutes=1)  # approximate counts lag about a minute
 QUEUED = ("ApproximateNumberOfMessages", "ApproximateNumberOfMessagesNotVisible")
 CUT_OFF = (ClientError, BotoCoreError, KeyboardInterrupt)  # an S3 write that may not have happened
+HEARTBEAT = "watchdog-heartbeat"
+MINUTE = timedelta(minutes=1)
+STALL = timedelta(minutes=20)  # past the alarm's periods: the last invoked bucket does not breach, and missing data lags up to about 10
+RECOVER = timedelta(minutes=15)  # for OK once the watchdog rule is enabled again
+RECORDED = timedelta(minutes=5)  # for the INFRA_ALARM rows and the alarm history to catch up with the state
 
 
 class CheckOpen(Exception):
@@ -194,7 +202,90 @@ def _restore_concurrency(env: Env, prior: Mapping[str, object]) -> None:
         raise ValueError("the recorded reserved concurrency is not a count")
 
 
-RESTORERS: dict[str, Restore] = {THROTTLE: _restore_concurrency}
+def watchdog_heartbeat(env: Env) -> Result:
+    """terraform.md, CloudWatch Alarms (the heartbeat): with the watchdog's schedule rule
+    disabled the heartbeat alarm goes to ALARM within its periods plus about
+    10 minutes, and back to OK once the watchdog runs again; alerting.md,
+    CloudWatch Alarms: each change is one INFRA_ALARM row at its second."""
+    n, rules, cw = env.names, env.client("events"), env.client("cloudwatch")
+    rule, alarm = n.watchdog_rule, n.heartbeat_alarm
+    found = _alarm(cw, alarm)
+    timeout = found["EvaluationPeriods"] * timedelta(seconds=found["Period"]) + STALL
+
+    def record() -> dict[str, object]:
+        if (state := rules.describe_rule(Name=rule)["State"]) != "ENABLED":
+            raise ValueError(f"the {rule} rule is {state}, not ENABLED; enable it first")
+        if found["StateValue"] != "OK":
+            raise ValueError(f"{alarm} is {found['StateValue']}, not OK; run the check once it is OK")
+        return {"state": "ENABLED"}
+
+    with window(env, HEARTBEAT, record, pipelines=None, alarms=(alarm,)):
+        start = env.now()
+        rules.disable_rule(Name=rule)
+        alarmed = wait_for(lambda: _in_state(cw, alarm, "ALARM"), timeout, MINUTE, env)
+        took = env.now() - start
+    did = (f"recorded the state of {rule} (ENABLED) in {OPEN_KEY}, then disabled it",
+           f"DescribeAlarms {alarm} every minute, up to {timeout} for ALARM", f"enabled {rule}",
+           f"DescribeAlarms {alarm} every minute, up to {RECOVER} for OK",
+           f"DescribeAlarmHistory of {alarm} and Query {n.events_table} for its INFRA_ALARM rows")
+    expected = (f"{alarm} in ALARM within {timeout} and back to OK within {RECOVER} of the enable, with one "
+                f"INFRA_ALARM row for each change within a second of its alarm history time")
+    if not alarmed:
+        return Result(HEARTBEAT, did[:3], expected, f"no ALARM within {timeout}; {rule} is enabled again", False)
+    enabled, slack = env.now(), "look for the INFRA_ALARM message in Slack"
+    if not wait_for(lambda: _in_state(cw, alarm, "OK"), RECOVER, MINUTE, env):
+        return Result(HEARTBEAT, did[:4], expected, f"{alarm} went to ALARM {took} after the disable, but no OK "
+                      f"within {RECOVER} of the enable: a rate() rule can stall after it is enabled; disable and "
+                      f"enable {rule} again; {slack}", False)
+    went = f"{alarm} went to ALARM {took} after the disable and back to OK {env.now() - enabled} after the enable"
+    problems: list[str] = []
+
+    def rows_match() -> bool | None:
+        problems[:] = _heartbeat_rows(env, alarm, start)
+        return not problems or None
+
+    if wait_for(rows_match, RECORDED, MINUTE, env):
+        return Result(HEARTBEAT, did, expected, f"{went}, one INFRA_ALARM row for each change; {slack}", True)
+    return Result(HEARTBEAT, did, expected, f"{went}; {'; '.join(problems)}; {slack}", False)
+
+
+def _heartbeat_rows(env: Env, alarm: str, start: datetime) -> list[str]:
+    """What is wrong with the alarm's changes since start: none when the
+    history and the events table each hold one ALARM and one OK, every change
+    with exactly one row within a second of it."""
+    now, table = env.now(), env.resource("dynamodb").Table(env.names.events_table)
+    history = [h for page in env.client("cloudwatch").get_paginator("describe_alarm_history").paginate(
+        AlarmName=alarm, HistoryItemType="StateUpdate", StartDate=start, EndDate=now) for h in page["AlarmHistoryItems"]]
+    rows = [e for e in read_events(table, ("INFRASTRUCTURE",), start - ALARM_TIME_TOLERANCE, now)
+            if e.type == "INFRA_ALARM" and e.message.partition(": ")[0] == alarm]
+    problems = []
+    for what, states in (("alarm history", [json.loads(h["HistoryData"])["newState"]["stateValue"] for h in history]),
+                         ("INFRA_ALARM rows", [e.message.partition(": ")[2].split(" ", 1)[0] for e in rows])):
+        if sorted(states) != ["ALARM", "OK"]:
+            problems.append(f"{what} {', '.join(sorted(states)) or 'none'}, not one ALARM and one OK")
+    unrecorded, twice = match_transitions(history, rows)
+    return problems + [f"{label}: {', '.join(items)}" for label, items in
+                       (("not recorded", unrecorded), ("recorded more than once", twice)) if items]
+
+
+def _restore_rule(env: Env, prior: Mapping[str, object]) -> None:
+    """record() only ever writes ENABLED."""
+    if prior["state"] != "ENABLED":
+        raise ValueError("the recorded rule state is not ENABLED")
+    env.client("events").enable_rule(Name=env.names.watchdog_rule)
+
+
+def _alarm(cw, name: str) -> Mapping[str, Any]:
+    if not (found := cw.describe_alarms(AlarmNames=[name])["MetricAlarms"]):
+        raise ValueError(f"no alarm {name}")
+    return found[0]
+
+
+def _in_state(cw, name: str, state: str) -> bool | None:
+    return _alarm(cw, name)["StateValue"] == state or None
+
+
+RESTORERS: dict[str, Restore] = {THROTTLE: _restore_concurrency, HEARTBEAT: _restore_rule}
 
 
 def _close(env: Env, s3, bucket: str, opened: Window, prior: Mapping[str, object]) -> None:
