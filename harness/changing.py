@@ -393,8 +393,11 @@ def _put_events_table(env: Env, table: str) -> None:
     and waits for the update. The variables stay in memory, never shown."""
     lam, fn = env.client("lambda"), env.names.event_sink
     _update_status(env, lam, fn)  # Lambda refuses an update while one is in progress
-    variables = lam.get_function_configuration(FunctionName=fn).get("Environment", {}).get("Variables", {})
-    lam.update_function_configuration(FunctionName=fn, Environment={"Variables": {**variables, "EVENTS_TABLE": table}})
+    config = lam.get_function_configuration(FunctionName=fn)
+    if (variables := _variables(config)) is None:  # an update would replace the map with this one variable
+        raise ValueError(f"the variables of {fn} could not be read; nothing is changed")
+    lam.update_function_configuration(FunctionName=fn, RevisionId=config["RevisionId"],
+                                      Environment={"Variables": {**variables, "EVENTS_TABLE": table}})
     if (status := _update_status(env, lam, fn)) != "Successful":
         raise ValueError(f"the update of {fn} ended {status}")
 
@@ -407,10 +410,24 @@ def _update_status(env: Env, lam, fn: str) -> str:
     return wait_for(done, UPDATE, UPDATE_EVERY, env) or "InProgress"
 
 
+def _variables(config: Mapping[str, Any]) -> Mapping[str, str] | None:
+    """The function's variables, or None when they could not be read (no EVENTS_TABLE among them)."""
+    variables = config.get("Environment", {}).get("Variables", {})
+    return variables if "EVENTS_TABLE" in variables else None
+
+
 def _restore_events_table(env: Env, prior: Mapping[str, object]) -> None:
+    """Puts the recorded table back only over the check's own missing name;
+    nothing to do when it is already back."""
     table = prior["events_table"]
     if not isinstance(table, str) or not table or table.endswith(MISSING):
         raise ValueError("the recorded EVENTS_TABLE is not a table name")
+    fn = env.names.event_sink
+    live = (_variables(env.client("lambda").get_function_configuration(FunctionName=fn)) or {}).get("EVENTS_TABLE")
+    if live == table:
+        return
+    if live != f"{table}{MISSING}":
+        raise ValueError(f"the EVENTS_TABLE of {fn} is neither the recorded table nor the check's missing name")
     _put_events_table(env, table)
 
 
