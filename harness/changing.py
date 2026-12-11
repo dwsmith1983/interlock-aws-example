@@ -30,10 +30,17 @@ DRAIN_EVERY = timedelta(minutes=1)  # approximate counts lag about a minute
 QUEUED = ("ApproximateNumberOfMessages", "ApproximateNumberOfMessagesNotVisible")
 CUT_OFF = (ClientError, BotoCoreError, KeyboardInterrupt)  # an S3 write that may not have happened
 HEARTBEAT = "watchdog-heartbeat"
+SINK = "event-sink-dlq"
 MINUTE = timedelta(minutes=1)
 STALL = timedelta(minutes=20)  # past the alarm's periods: the last invoked bucket does not breach, and missing data lags up to about 10
 RECOVER = timedelta(minutes=15)  # for OK once the watchdog rule is enabled again
 RECORDED = timedelta(minutes=5)  # for the INFRA_ALARM rows and the alarm history to catch up with the state
+UNWRITTEN = timedelta(minutes=70)  # for an event to fail every try and land on the DLQ
+ALARMED = timedelta(minutes=15)  # for the DLQ depth alarm (one 5 minute period) to change state
+UPDATE, UPDATE_EVERY = timedelta(minutes=5), timedelta(seconds=5)  # for a function configuration update
+MISSING = "-harness-missing"  # appended to EVENTS_TABLE: a table that does not exist
+RECEIVE_WAIT = 10  # seconds: a long poll reads every SQS server, a short one can miss messages
+REPLAY_VISIBILITY = 300  # seconds a received message stays hidden, as in terraform.md Unwritten Events
 
 
 class CheckOpen(Exception):
@@ -275,6 +282,148 @@ def _restore_rule(env: Env, prior: Mapping[str, object]) -> None:
     env.client("events").enable_rule(Name=env.names.watchdog_rule)
 
 
+def event_sink_dlq(env: Env) -> Result:
+    """terraform.md, Unwritten Events: an event the event-sink fails to write
+    on every try lands on its DLQ, whose depth alarm fires, and invoking the
+    event-sink with the message's requestPayload writes it. The event-sink's
+    EVENTS_TABLE names a missing table while the check holds. Messages and
+    payloads are counted, never shown."""
+    n, lam, sqs, cw = env.names, env.client("lambda"), env.client("sqs"), env.client("cloudwatch")
+    fn, alarm, dlq = n.event_sink, n.dlq_alarm("event_sink"), sqs.get_queue_url(QueueName=n.event_sink_dlq)["QueueUrl"]
+
+    def record() -> dict[str, object]:
+        if queued := sum(_depth(sqs, dlq)):
+            raise ValueError(f"{n.event_sink_dlq} holds {queued} message{'s' * (queued > 1)} already; "
+                             "replay or remove what is there first")
+        config = lam.get_function_configuration(FunctionName=fn)
+        if (status := config.get("LastUpdateStatus")) != "Successful":
+            raise ValueError(f"{fn} has LastUpdateStatus {status}, not Successful; run the check once its update is done")
+        table = config.get("Environment", {}).get("Variables", {}).get("EVENTS_TABLE", "")
+        if not table or not _table_exists(env.client("dynamodb"), table):
+            raise ValueError(f"the EVENTS_TABLE of {fn} names no existing table")
+        return {"events_table": table}
+
+    with window(env, SINK, record, pipelines=None, alarms=(alarm, n.errors_alarm("event_sink"))) as recorded:
+        start = env.now()
+        _put_events_table(env, f"{recorded['events_table']}{MISSING}")
+        arrived = wait_for(lambda: sum(_depth(sqs, dlq)) or None, UNWRITTEN, MINUTE, env)
+        took = env.now() - start
+        alarmed = arrived is not None and wait_for(lambda: _in_state(cw, alarm, "ALARM"), ALARMED, MINUTE, env)
+    did = [(f"recorded the EVENTS_TABLE of {fn} in {OPEN_KEY}, then set it to a table that does not exist, "
+            "keeping the other variables"),
+           (f"GetQueueAttributes of {n.event_sink_dlq} every minute, up to {UNWRITTEN} for a message, then "
+            f"DescribeAlarms {alarm} up to {ALARMED} for ALARM"), "put EVENTS_TABLE back"]
+    expected = (f"a message on {n.event_sink_dlq} within {UNWRITTEN} and {alarm} in ALARM within {ALARMED}; after "
+                f"the restore, every message replayed with no FunctionError and deleted, {n.event_sink_dlq} empty "
+                f"on two reads a minute apart and {alarm} back to OK within {ALARMED}")
+    if arrived is None:
+        return Result(SINK, tuple(did), expected, "no event arrived in the window; EVENTS_TABLE is put back", True, False)
+    replayed, failed, other = _replay(env, dlq)
+    did += [(f"received every message on {n.event_sink_dlq}, invoked {fn} with the requestPayload of each it "
+             "failed every try on and deleted those whose invoke returned no FunctionError"),
+            (f"GetQueueAttributes of {n.event_sink_dlq} every minute until empty twice, then DescribeAlarms "
+             f"{alarm} up to {ALARMED} for OK")]
+    saw = [f"{arrived} message{'s' * (arrived > 1)} on {n.event_sink_dlq} {took} after the change",
+           f"{alarm} went to ALARM" if alarmed else f"{alarm} not in ALARM within {ALARMED}",
+           f"replayed and deleted {replayed}"
+           + (f", {failed} failed (FunctionError or an invoke error) and left" if failed else "")
+           + (f", {other} from another function or condition left" if other else "")]
+    reads: list[int] = []
+
+    def empty_twice() -> bool | None:
+        reads.append(sum(_depth(sqs, dlq)))
+        return reads[-2:] == [0, 0] or None
+
+    drained = cleared = False
+    if replayed and not failed + other:
+        drained = bool(wait_for(empty_twice, DRAIN, MINUTE, env))
+        saw.append(f"{n.event_sink_dlq} empty on two reads a minute apart" if drained else
+                   f"{n.event_sink_dlq} not empty on two reads in a row within {DRAIN} (last read {reads[-1]})")
+    if drained:
+        cleared = bool(wait_for(lambda: _in_state(cw, alarm, "OK"), ALARMED, MINUTE, env))
+        saw.append(f"{alarm} back to OK" if cleared else f"{alarm} not OK within {ALARMED}")
+    return Result(SINK, tuple(did), expected, "; ".join(saw), bool(alarmed) and cleared)
+
+
+def _replay(env: Env, dlq: str) -> tuple[int, int, int]:
+    """(replayed, failed, other): receives every message on the DLQ. One the
+    event-sink failed every try on is invoked again, synchronously, with its
+    requestPayload and deleted only when the invoke returns no FunctionError.
+    The rest stay, visible again after REPLAY_VISIBILITY."""
+    sqs, lam, fn = env.client("sqs"), env.client("lambda"), env.names.event_sink
+    seen: set[str] = set()
+    replayed = failed = other = 0
+    while fresh := [m for m in sqs.receive_message(
+            QueueUrl=dlq, MaxNumberOfMessages=10, VisibilityTimeout=REPLAY_VISIBILITY,
+            WaitTimeSeconds=RECEIVE_WAIT).get("Messages", []) if m["MessageId"] not in seen]:
+        for m in fresh:
+            seen.add(m["MessageId"])
+            if (payload := _failed_payload(m["Body"], fn)) is None:
+                other += 1
+                continue
+            try:
+                clean = "FunctionError" not in lam.invoke(FunctionName=fn, InvocationType="RequestResponse",
+                                                          Payload=payload)
+            except (ClientError, BotoCoreError):  # throttled by its reserved concurrency, say: left to retry
+                clean = False
+            if clean:
+                sqs.delete_message(QueueUrl=dlq, ReceiptHandle=m["ReceiptHandle"])
+                replayed += 1
+            else:
+                failed += 1
+    return replayed, failed, other
+
+
+def _failed_payload(body: str, fn: str) -> bytes | None:
+    """The requestPayload of Lambda's record of an invoke of fn that failed
+    every try; None for any other message."""
+    try:
+        record = json.loads(body)
+        context, payload = record["requestContext"], record["requestPayload"]
+        arn, condition = context["functionArn"], context["condition"]
+    except (ValueError, TypeError, KeyError):
+        return None
+    if condition != "RetriesExhausted" or not isinstance(arn, str) or arn.split(":")[6:7] != [fn]:
+        return None
+    return json.dumps(payload).encode()
+
+
+def _put_events_table(env: Env, table: str) -> None:
+    """Sets the event-sink's EVENTS_TABLE with its other variables as they are
+    and waits for the update. The variables stay in memory, never shown."""
+    lam, fn = env.client("lambda"), env.names.event_sink
+    _update_status(env, lam, fn)  # Lambda refuses an update while one is in progress
+    variables = lam.get_function_configuration(FunctionName=fn).get("Environment", {}).get("Variables", {})
+    lam.update_function_configuration(FunctionName=fn, Environment={"Variables": {**variables, "EVENTS_TABLE": table}})
+    if (status := _update_status(env, lam, fn)) != "Successful":
+        raise ValueError(f"the update of {fn} ended {status}")
+
+
+def _update_status(env: Env, lam, fn: str) -> str:
+    """LastUpdateStatus once no update is in progress; InProgress after UPDATE."""
+    def done() -> str | None:
+        status = lam.get_function_configuration(FunctionName=fn).get("LastUpdateStatus", "")
+        return None if status == "InProgress" else status
+    return wait_for(done, UPDATE, UPDATE_EVERY, env) or "InProgress"
+
+
+def _restore_events_table(env: Env, prior: Mapping[str, object]) -> None:
+    table = prior["events_table"]
+    if not isinstance(table, str) or not table or table.endswith(MISSING):
+        raise ValueError("the recorded EVENTS_TABLE is not a table name")
+    _put_events_table(env, table)
+
+
+def _table_exists(dynamodb, table: str) -> bool:
+    try:
+        dynamodb.describe_table(TableName=table)
+    except ClientError as e:
+        if _code(e) == "ResourceNotFoundException":
+            return False
+        raise
+    return True
+
+
 def _alarm(cw, name: str) -> Mapping[str, Any]:
     if not (found := cw.describe_alarms(AlarmNames=[name])["MetricAlarms"]):
         raise ValueError(f"no alarm {name}")
@@ -285,7 +434,8 @@ def _in_state(cw, name: str, state: str) -> bool | None:
     return _alarm(cw, name)["StateValue"] == state or None
 
 
-RESTORERS: dict[str, Restore] = {THROTTLE: _restore_concurrency, HEARTBEAT: _restore_rule}
+RESTORERS: dict[str, Restore] = {THROTTLE: _restore_concurrency, HEARTBEAT: _restore_rule,
+                                 SINK: _restore_events_table}
 
 
 def _close(env: Env, s3, bucket: str, opened: Window, prior: Mapping[str, object]) -> None:
