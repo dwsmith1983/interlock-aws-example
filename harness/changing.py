@@ -8,6 +8,7 @@ import sys
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import replace
+from datetime import timedelta
 
 from botocore.exceptions import BotoCoreError, ClientError
 
@@ -17,6 +18,13 @@ from harness.windows import CLOSED_PREFIX, OPEN_KEY, Window
 
 Restore = Callable[[Env, Mapping[str, object]], None]
 RESTORE_HINT = "run make check-restore CONFIRM=1"
+THROTTLE = "throttled-alerts"
+WAIT = timedelta(minutes=6)  # for an alert to arrive while the dispatcher is at 0
+RETURN = timedelta(minutes=4)  # the 180 s visibility timeout and a minute: a throttled receive hands the alert back
+EVERY = timedelta(seconds=30)
+DRAIN = timedelta(minutes=15)
+DRAIN_EVERY = timedelta(minutes=1)  # approximate counts lag about a minute
+QUEUED = ("ApproximateNumberOfMessages", "ApproximateNumberOfMessagesNotVisible")
 CUT_OFF = (ClientError, BotoCoreError, KeyboardInterrupt)  # an S3 write that may not have happened
 
 
@@ -97,7 +105,96 @@ def restore_open(env: Env) -> Result:
                   expected, f"the {opened.check} window open since {opened.start:%Y-%m-%dT%H:%M:%SZ} is closed", True)
 
 
-RESTORERS: dict[str, Restore] = {}
+def wait_for[T](probe: Callable[[], T | None], timeout: timedelta, every: timedelta, env: Env) -> T | None:
+    """The first answer of probe that is not None, asked every `every`; None
+    once timeout has passed."""
+    deadline = env.now() + timeout
+    while (found := probe()) is None and env.now() < deadline:
+        env.sleep(every.total_seconds())
+    return found
+
+
+def throttled_alerts(env: Env) -> Result:
+    """alerting.md, Delivery retries: an alert the dispatcher did not start
+    for comes back on the alert queue after its 180 second visibility
+    timeout. With the dispatcher at reserved concurrency 0, an alert that
+    arrives stays on the queue, and once the concurrency is put back the queue
+    drains with the alert DLQ depth unchanged. Only queue depths are read,
+    never a message."""
+    n, lam, sqs = env.names, env.client("lambda"), env.client("sqs")
+    queue, dlq = (sqs.get_queue_url(QueueName=q)["QueueUrl"] for q in (n.alert_queue, n.alert_dlq))
+    dlq_before, hold = sum(_depth(sqs, dlq)), []
+
+    def record() -> dict[str, object]:
+        reserved = lam.get_function_concurrency(FunctionName=n.alert_dispatcher).get("ReservedConcurrentExecutions")
+        if reserved == 0:
+            raise ValueError("the alert dispatcher is already throttled; set its reserved concurrency back first")
+        if queued := sum(_depth(sqs, queue)):
+            raise ValueError(f"{n.alert_queue} holds {queued} alert{'s' * (queued > 1)} already; "
+                             "run the check on a quiet queue")
+        return {"reserved": reserved}
+
+    def held() -> int:
+        hold.append(_depth(sqs, queue))
+        return sum(hold[-1])
+
+    with window(env, THROTTLE, record, alarms=(n.dlq_alarm("alert"),)) as recorded:
+        lam.put_function_concurrency(FunctionName=n.alert_dispatcher, ReservedConcurrentExecutions=0)
+        arrived = wait_for(lambda: held() or None, WAIT, EVERY, env) is not None
+        if arrived:
+            for _ in range(int(RETURN / EVERY)):
+                env.sleep(EVERY.total_seconds())
+                held()
+            dlq_held = sum(_depth(sqs, dlq))
+    prior = recorded["reserved"]
+    did = [(f"recorded the reserved concurrency of {n.alert_dispatcher} ({'none' if prior is None else prior}) "
+            f"in {OPEN_KEY}, then set it to 0"),
+           (f"GetQueueAttributes of {n.alert_queue} every {EVERY.seconds} seconds, up to {WAIT} for an alert, "
+            f"then {RETURN} more"), "put the reserved concurrency back"]
+    expected = (f"an alert queued within {WAIT} still on {n.alert_queue} after {RETURN} more, then "
+                f"{n.alert_queue} empty on two reads in a row within {DRAIN} of the restore, "
+                f"{n.alert_dlq} depth unchanged")
+    if not arrived:
+        return Result(THROTTLE, tuple(did), expected, "no alert arrived in the window; the reserved concurrency is "
+                      "put back", True, False)
+    how = ("the queue mapping took an alert while the dispatcher was at 0" if any(h for _, h in hold)
+           else "the alerts waited visible while the dispatcher was at 0")
+    if not sum(map(sum, hold[-2:])) and dlq_held == dlq_before:  # two reads: one can lag
+        return Result(THROTTLE, tuple(did), expected, f"{how}; the alert left the queue while the dispatcher was "
+                      f"at 0; {n.alert_dlq} depth {dlq_before}", False)
+    reads: list[int] = []
+
+    def empty_twice() -> bool | None:
+        reads.append(sum(_depth(sqs, queue)))
+        return reads[-2:] == [0, 0] or None
+
+    drained = wait_for(empty_twice, DRAIN, DRAIN_EVERY, env)
+    dlq_after = sum(_depth(sqs, dlq))
+    did += [f"GetQueueAttributes of {n.alert_queue} every {DRAIN_EVERY.seconds // 60} minute until empty twice",
+            f"GetQueueAttributes of {n.alert_dlq} before and after"]
+    saw = (f"{how}; {n.alert_dlq} depth {dlq_before} before, {dlq_after} after; {n.alert_queue} "
+           + ("empty after the restore" if drained else f"not empty on two reads in a row within {DRAIN} (last read {reads[-1]})"))
+    return Result(THROTTLE, tuple(did), expected, saw, bool(drained) and dlq_after == dlq_before)
+
+
+def _depth(sqs, queue: str) -> tuple[int, int]:
+    """(visible, not visible) messages: counts only, never a message."""
+    attributes = sqs.get_queue_attributes(QueueUrl=queue, AttributeNames=list(QUEUED))["Attributes"]
+    return int(attributes[QUEUED[0]]), int(attributes[QUEUED[1]])
+
+
+def _restore_concurrency(env: Env, prior: Mapping[str, object]) -> None:
+    """The recorded count, or a delete when there was none."""
+    lam, fn, reserved = env.client("lambda"), env.names.alert_dispatcher, prior["reserved"]
+    if reserved is None:
+        lam.delete_function_concurrency(FunctionName=fn)
+    elif isinstance(reserved, int) and not isinstance(reserved, bool) and reserved >= 0:
+        lam.put_function_concurrency(FunctionName=fn, ReservedConcurrentExecutions=reserved)
+    else:
+        raise ValueError("the recorded reserved concurrency is not a count")
+
+
+RESTORERS: dict[str, Restore] = {THROTTLE: _restore_concurrency}
 
 
 def _close(env: Env, s3, bucket: str, opened: Window, prior: Mapping[str, object]) -> None:
