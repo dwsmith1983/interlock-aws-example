@@ -17,8 +17,10 @@ if TYPE_CHECKING:
     from harness.verify import RunKey, Verdict
 
 REMINDER_SLACK = 1
-HEARTBEAT = "-interlock-watchdog-heartbeat"
-HEARTBEAT_GRACE = timedelta(minutes=30)  # a first deploy raises one heartbeat ALARM before the watchdog runs
+# A first deploy raises one heartbeat ALARM, and with it one of the watchdog
+# composite, before the watchdog runs.
+FIRST_DEPLOY_ALARMS = ("-interlock-watchdog-heartbeat", "-interlock-component-watchdog")
+FIRST_DEPLOY_GRACE = timedelta(minutes=30)
 SED = "SENSOR_DEADLINE_EXPIRED"
 UNJUDGED = ("pending", "excluded")
 
@@ -81,17 +83,19 @@ def reminders_stopped_once(events: Sequence[Event], verdicts: Sequence[Verdict],
 
 def no_unexpected_alarm(events: Sequence[Event], windows: Sequence[Window]) -> Finding:
     """Every alarm change is to OK, inside a check window naming the alarm, or
-    the first heartbeat ALARM within HEARTBEAT_GRACE of the earliest event."""
+    the first ALARM of the heartbeat or of the watchdog composite within
+    FIRST_DEPLOY_GRACE of the earliest event."""
     first_event = min((e.at for e in events), default=None)
-    bad, heartbeat_seen = [], False
+    bad, seen = [], set()
     for e in sorted((e for e in events if e.type == "INFRA_ALARM"), key=lambda e: e.at):
         name, _, rest = e.message.partition(": ")
         state = rest.split(" ", 1)[0]
         if state == "OK" or holds_alarm(windows, name, e.at):
             continue
-        if name.endswith(HEARTBEAT) and state == "ALARM":
-            first, heartbeat_seen = not heartbeat_seen, True
-            if first and e.at <= first_event + HEARTBEAT_GRACE:
+        if name.endswith(FIRST_DEPLOY_ALARMS) and state == "ALARM":
+            first = name not in seen
+            seen.add(name)
+            if first and e.at <= first_event + FIRST_DEPLOY_GRACE:
                 continue
         bad.append(f"{name} {state} at {e.at:%Y-%m-%dT%H:%M:%SZ}")
     return _finding("no_unexpected_alarm", "alarms OK outside check windows", bad)

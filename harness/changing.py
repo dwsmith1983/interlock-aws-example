@@ -34,6 +34,7 @@ SINK = "event-sink-dlq"
 MINUTE = timedelta(minutes=1)
 STALL = timedelta(minutes=20)  # past the alarm's periods: the last invoked bucket does not breach, and missing data lags up to about 10
 RECOVER = timedelta(minutes=15)  # for OK once the watchdog rule is enabled again
+FOLLOW = timedelta(minutes=5)  # for the watchdog composite to follow its member's change
 RECORDED = timedelta(minutes=5)  # for the INFRA_ALARM rows and the alarm history to catch up with the state
 UNWRITTEN = timedelta(minutes=70)  # for an event to fail every try and land on the DLQ
 ALARMED = timedelta(minutes=15)  # for the DLQ depth alarm (one 5 minute period) to change state
@@ -212,10 +213,11 @@ def _restore_concurrency(env: Env, prior: Mapping[str, object]) -> None:
 def watchdog_heartbeat(env: Env) -> Result:
     """terraform.md, CloudWatch Alarms (the heartbeat): with the watchdog's schedule rule
     disabled the heartbeat alarm goes to ALARM within its periods plus about
-    10 minutes, and back to OK once the watchdog runs again; alerting.md,
-    CloudWatch Alarms: each change is one INFRA_ALARM row at its second."""
+    10 minutes, and back to OK once the watchdog runs again, the watchdog
+    composite following each change; alerting.md, CloudWatch Alarms: each
+    change is one INFRA_ALARM row at its second."""
     n, rules, cw = env.names, env.client("events"), env.client("cloudwatch")
-    rule, alarm = n.watchdog_rule, n.heartbeat_alarm
+    rule, alarm, composite = n.watchdog_rule, n.heartbeat_alarm, n.component_alarm("watchdog")
     found = _alarm(cw, alarm)
     timeout = found["EvaluationPeriods"] * timedelta(seconds=found["Period"]) + STALL
 
@@ -224,27 +226,38 @@ def watchdog_heartbeat(env: Env) -> Result:
             raise ValueError(f"the {rule} rule is {state}, not ENABLED; enable it first")
         if found["StateValue"] != "OK":
             raise ValueError(f"{alarm} is {found['StateValue']}, not OK; run the check once it is OK")
+        if (state := _composite(cw, composite)["StateValue"]) != "OK":
+            raise ValueError(f"{composite} is {state}, not OK; run the check once it is OK")
         return {"state": "ENABLED"}
 
-    with window(env, HEARTBEAT, record, pipelines=None, alarms=(alarm,)):
+    with window(env, HEARTBEAT, record, pipelines=None, alarms=(alarm, composite)):
         start = env.now()
         rules.disable_rule(Name=rule)
         alarmed = wait_for(lambda: _in_state(cw, alarm, "ALARM"), timeout, MINUTE, env)
         took = env.now() - start
+        followed = alarmed and wait_for(lambda: _composite_in_state(cw, composite, "ALARM"), FOLLOW, MINUTE, env)
     did = (f"recorded the state of {rule} (ENABLED) in {OPEN_KEY}, then disabled it",
-           f"DescribeAlarms {alarm} every minute, up to {timeout} for ALARM", f"enabled {rule}",
-           f"DescribeAlarms {alarm} every minute, up to {RECOVER} for OK",
+           f"DescribeAlarms {alarm} every minute, up to {timeout} for ALARM, then {composite} up to {FOLLOW}",
+           f"enabled {rule}", f"DescribeAlarms {alarm} every minute, up to {RECOVER} for OK, then {composite} up to {FOLLOW}",
            f"DescribeAlarmHistory of {alarm} and Query {n.events_table} for its INFRA_ALARM rows")
-    expected = (f"{alarm} in ALARM within {timeout} and back to OK within {RECOVER} of the enable, with one "
-                f"INFRA_ALARM row for each change within a second of its alarm history time")
+    expected = (f"{alarm} in ALARM within {timeout} and back to OK within {RECOVER} of the enable, {composite} "
+                f"following each change within {FOLLOW}, with one INFRA_ALARM row for each change of {alarm} "
+                "within a second of its alarm history time")
     if not alarmed:
         return Result(HEARTBEAT, did[:3], expected, f"no ALARM within {timeout}; {rule} is enabled again", False)
-    enabled, slack = env.now(), "look for the INFRA_ALARM message in Slack"
+    if not followed:
+        return Result(HEARTBEAT, did[:3], expected, f"{alarm} went to ALARM {took} after the disable, but "
+                      f"{composite} not in ALARM within {FOLLOW} of it; {rule} is enabled again", False)
+    enabled, slack = env.now(), f"look in Slack for the {composite} INFRA_ALARM message, whose reason names {alarm}"
     if not wait_for(lambda: _in_state(cw, alarm, "OK"), RECOVER, MINUTE, env):
         return Result(HEARTBEAT, did[:4], expected, f"{alarm} went to ALARM {took} after the disable, but no OK "
                       f"within {RECOVER} of the enable: a rate() rule can stall after it is enabled; disable and "
                       f"enable {rule} again; {slack}", False)
-    went = f"{alarm} went to ALARM {took} after the disable and back to OK {env.now() - enabled} after the enable"
+    back = f"{alarm} went to ALARM {took} after the disable and back to OK {env.now() - enabled} after the enable"
+    if not wait_for(lambda: _composite_in_state(cw, composite, "OK"), FOLLOW, MINUTE, env):
+        return Result(HEARTBEAT, did[:4], expected, f"{back}, but {composite} not OK within {FOLLOW} of it; {slack}",
+                      False)
+    went = f"{back}, and {composite} with it"
     problems: list[str] = []
 
     def rows_match() -> bool | None:
@@ -449,6 +462,17 @@ def _alarm(cw, name: str) -> Mapping[str, Any]:
 
 def _in_state(cw, name: str, state: str) -> bool | None:
     return _alarm(cw, name)["StateValue"] == state or None
+
+
+def _composite(cw, name: str) -> Mapping[str, Any]:
+    """DescribeAlarms returns composite alarms only when AlarmTypes asks for them."""
+    if not (found := cw.describe_alarms(AlarmNames=[name], AlarmTypes=["CompositeAlarm"])["CompositeAlarms"]):
+        raise ValueError(f"no composite alarm {name}: deploy an Interlock with component composite alarms first")
+    return found[0]
+
+
+def _composite_in_state(cw, name: str, state: str) -> bool | None:
+    return _composite(cw, name)["StateValue"] == state or None
 
 
 RESTORERS: dict[str, Restore] = {THROTTLE: _restore_concurrency, HEARTBEAT: _restore_rule,

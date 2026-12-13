@@ -30,6 +30,8 @@ SETTLE_MINUTES = SETTLE_MARGIN // timedelta(minutes=1)
 # The event-sink stamps INFRA_ALARM with the EventBridge envelope time, which
 # can be a second off the alarm history time.
 ALARM_TIME_TOLERANCE = timedelta(seconds=1)
+# DescribeAlarmHistory leaves out composite alarms unless asked for them.
+ALARM_TYPES = ["MetricAlarm", "CompositeAlarm"]
 
 
 def rule_dimensions(env: Env) -> Result:
@@ -111,7 +113,7 @@ def alarm_history(env: Env) -> Result:
     bucket, _ = discover(env.client("lambda"), n)
     windows = read_windows(env.client("s3"), bucket)
     pages = env.client("cloudwatch").get_paginator("describe_alarm_history").paginate(
-        HistoryItemType="StateUpdate", StartDate=since, EndDate=now)
+        AlarmTypes=ALARM_TYPES, HistoryItemType="StateUpdate", StartDate=since, EndDate=now)
     checked, recent, held = [], 0, 0
     for h in (h for page in pages for h in page["AlarmHistoryItems"] if h["AlarmName"].startswith(n.alarm_prefix)):
         if h["Timestamp"] > now - SETTLE_MARGIN:
@@ -129,7 +131,7 @@ def alarm_history(env: Env) -> Result:
     saw.append(f"{len(checked)} transitions checked")
     saw += [f"{count} {why} not checked" for count, why in
             ((recent, f"from the last {SETTLE_MINUTES} minutes"), (held, "in a check window")) if count]
-    did = (shown, f"DescribeAlarmHistory StateUpdate items for alarms named {n.alarm_prefix}*",
+    did = (shown, f"DescribeAlarmHistory StateUpdate items for metric and composite alarms named {n.alarm_prefix}*",
            f"Query {n.events_table} for INFRA_ALARM rows", "read the check windows in the data bucket")
     return Result("alarm-history", did, "one INFRA_ALARM row per alarm state change, at the change's second",
                   "; ".join(saw), not (unrecorded or twice), bool(checked))

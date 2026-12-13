@@ -10,23 +10,31 @@ import pytest
 from harness import changing as ch
 from harness.tests.test_changing import CLOSED, START, Clock, env, objects, recording
 from harness.tests.test_readonly import TRUST, item
-from harness.windows import OPEN_KEY, Window
+from harness.windows import OPEN_KEY, Window, holds_alarm, read_windows
 
 RULE, ALARM = "dev-interlock-watchdog", "dev-interlock-watchdog-heartbeat"
-SLACK = "look for the INFRA_ALARM message in Slack"
+COMPOSITE = "dev-interlock-component-watchdog"
+SLACK = f"look in Slack for the {COMPOSITE} INFRA_ALARM message, whose reason names {ALARM}"
 STALL = "a rate() rule can stall after it is enabled; disable and enable dev-interlock-watchdog again"
+WENT = (f"{ALARM} went to ALARM 0:10:00 after the disable and back to OK 0:05:00 after the enable, "
+        f"and {COMPOSITE} with it")
 
 
 class Alarms:
-    """CloudWatch cut down to the heartbeat alarm: its state, which the
-    test's tick moves, and its StateUpdate history."""
+    """CloudWatch cut down to the heartbeat alarm and the watchdog composite:
+    their states, which the test's tick moves, and the heartbeat's
+    StateUpdate history. As in CloudWatch, composites come back only when
+    AlarmTypes asks for them."""
 
     def __init__(self, periods=3):
         self.alarm = {"AlarmName": ALARM, "StateValue": "OK", "EvaluationPeriods": periods, "Period": 300}
+        self.composite = {"AlarmName": COMPOSITE, "StateValue": "OK"}
         self.history = []
 
-    def describe_alarms(self, AlarmNames):
-        return {"MetricAlarms": [dict(self.alarm)] if ALARM in AlarmNames else []}
+    def describe_alarms(self, AlarmNames, AlarmTypes=("MetricAlarm",)):
+        return {"MetricAlarms": [dict(self.alarm)] if ALARM in AlarmNames and "MetricAlarm" in AlarmTypes else [],
+                "CompositeAlarms": [dict(self.composite)]
+                if self.composite and COMPOSITE in AlarmNames and "CompositeAlarm" in AlarmTypes else []}
 
     def get_paginator(self, operation):
         assert operation == "describe_alarm_history"
@@ -43,16 +51,19 @@ def row(state, at, n=0):
 
 
 def watchdog(clock, alarms, alarm_after=10, ok_after=5, rows=lambda state, at: row(state, at),
-             history=lambda state: True):
+             history=lambda state: True, composite=lambda state: True):
     """The watchdog's schedule as a tick: alarm_after minutes after the rule
     is disabled the alarm goes to ALARM, ok_after minutes after it is enabled
-    again back to OK (None: never). Each change writes, when history passes
-    its state, its history item and, through rows, its INFRA_ALARM rows."""
+    again back to OK (None: never). Each change moves the composite with it
+    when composite passes its state, and writes, when history passes its
+    state, its history item and, through rows, its INFRA_ALARM rows."""
     rules, ticks = boto3.client("events"), {"DISABLED": 0, "ENABLED": 0}
 
     def change(state):
         at = clock.t - timedelta(seconds=20, milliseconds=600)  # during the minute just slept
         alarms.alarm["StateValue"] = state
+        if composite(state):
+            alarms.composite["StateValue"] = state
         if history(state):
             alarms.history.append(item(ALARM, at, state))
         rows(state, at)
@@ -96,7 +107,11 @@ def rule_state():
     (lambda alarms: boto3.client("events").disable_rule(Name=RULE),
      "^the dev-interlock-watchdog rule is DISABLED, not ENABLED; enable it first$"),
     (lambda alarms: alarms.alarm.update(StateValue="ALARM"),
-     "^dev-interlock-watchdog-heartbeat is ALARM, not OK; run the check once it is OK$")])
+     "^dev-interlock-watchdog-heartbeat is ALARM, not OK; run the check once it is OK$"),
+    (lambda alarms: alarms.composite.update(StateValue="ALARM"),
+     "^dev-interlock-component-watchdog is ALARM, not OK; run the check once it is OK$"),
+    (lambda alarms: setattr(alarms, "composite", None),
+     "^no composite alarm dev-interlock-component-watchdog: deploy an Interlock with component composite alarms first$")])
 def test_heartbeat_refuses_before_any_change(heartbeat, arrange, refusal):
     clock, alarms = heartbeat
     arrange(alarms)
@@ -113,13 +128,40 @@ def test_heartbeat_disables_the_rule_then_enables_it_and_passes(heartbeat):
     clock.tick = lambda: (seen.append(objects()), base())
     r = ch.watchdog_heartbeat(heartbeat_env(clock, alarms, calls))
     assert r.ok and r.judged, r.saw
-    assert r.saw == ("dev-interlock-watchdog-heartbeat went to ALARM 0:10:00 after the disable and back to OK "
-                     f"0:05:00 after the enable, one INFRA_ALARM row for each change; {SLACK}")
+    assert r.saw == f"{WENT}, one INFRA_ALARM row for each change; {SLACK}"
     assert [c for c in calls if c in ("DisableRule", "EnableRule")] == ["DisableRule", "EnableRule"]
     assert rule_state() == "ENABLED" and clock.slept == [60] * 15
-    opened = Window(ch.HEARTBEAT, START, None, None, (ALARM,)).to_json()
+    opened = Window(ch.HEARTBEAT, START, None, None, (ALARM, COMPOSITE)).to_json()
     assert seen[0] == {OPEN_KEY: {**opened, "prior": {"state": "ENABLED"}}}
     assert list(objects()) == [f"{CLOSED}watchdog-heartbeat.json"]
+
+
+def test_heartbeat_window_holds_the_watchdog_composite_alarm(heartbeat):
+    clock, alarms = heartbeat
+    clock.tick = watchdog(clock, alarms)
+    assert ch.watchdog_heartbeat(heartbeat_env(clock, alarms)).ok
+    windows = read_windows(boto3.client("s3"), "data")
+    assert holds_alarm(windows, COMPOSITE, START + timedelta(minutes=10))
+
+
+def test_heartbeat_fails_and_enables_the_rule_when_the_composite_does_not_alarm(heartbeat):
+    clock, alarms = heartbeat
+    clock.tick = watchdog(clock, alarms, composite=lambda state: False)
+    r = ch.watchdog_heartbeat(heartbeat_env(clock, alarms))
+    assert not r.ok
+    assert r.saw == (f"{ALARM} went to ALARM 0:10:00 after the disable, but {COMPOSITE} not in ALARM within "
+                     "0:05:00 of it; dev-interlock-watchdog is enabled again")
+    assert rule_state() == "ENABLED" and clock.slept == [60] * 15
+
+
+def test_heartbeat_fails_when_the_composite_does_not_return_to_ok(heartbeat):
+    clock, alarms = heartbeat
+    clock.tick = watchdog(clock, alarms, composite=lambda state: state == "ALARM")
+    r = ch.watchdog_heartbeat(heartbeat_env(clock, alarms))
+    assert not r.ok
+    assert r.saw == (f"{ALARM} went to ALARM 0:10:00 after the disable and back to OK 0:05:00 after the enable, "
+                     f"but {COMPOSITE} not OK within 0:05:00 of it; {SLACK}")
+    assert rule_state() == "ENABLED" and clock.slept == [60] * 20
 
 
 @pytest.mark.parametrize(("periods", "timeout"), [(3, 35), (4, 40)])
@@ -158,8 +200,7 @@ def test_heartbeat_fails_when_the_rows_do_not_match_the_alarm_history(heartbeat,
     clock.tick = watchdog(clock, alarms, rows=rows)
     r = ch.watchdog_heartbeat(heartbeat_env(clock, alarms))
     assert not r.ok
-    assert r.saw == (f"{ALARM} went to ALARM 0:10:00 after the disable and back to OK 0:05:00 after the enable; "
-                     f"{problem}; {SLACK}")
+    assert r.saw == f"{WENT}; {problem}; {SLACK}"
     assert rule_state() == "ENABLED" and clock.slept == [60] * 20
 
 
@@ -207,8 +248,7 @@ def test_heartbeat_fails_when_the_alarm_history_is_not_one_alarm_and_one_ok(hear
     clock.tick = watchdog(clock, alarms, history=lambda state: state == "ALARM")  # both rows, no OK in the history
     r = ch.watchdog_heartbeat(heartbeat_env(clock, alarms))
     assert not r.ok
-    assert r.saw == (f"{ALARM} went to ALARM 0:10:00 after the disable and back to OK 0:05:00 after the enable; "
-                     f"alarm history ALARM, not one ALARM and one OK; {SLACK}")
+    assert r.saw == f"{WENT}; alarm history ALARM, not one ALARM and one OK; {SLACK}"
     assert clock.slept == [60] * 20
 
 
