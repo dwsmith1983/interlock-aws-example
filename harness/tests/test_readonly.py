@@ -192,8 +192,8 @@ SNS_HIGH = "dev-interlock-rule-sns_high-failed-invocations at 2026-12-09T03:07:2
 DLQ = "dev-interlock-dlq-alert-depth"
 
 
-def item(name, t, state="OK"):
-    return {"AlarmName": name, "AlarmType": "MetricAlarm", "Timestamp": t, "HistoryItemType": "StateUpdate",
+def item(name, t, state="OK", kind="MetricAlarm"):
+    return {"AlarmName": name, "AlarmType": kind, "Timestamp": t, "HistoryItemType": "StateUpdate",
             "HistorySummary": f"Alarm updated to {state}", "HistoryData": json.dumps({"newState": {"stateValue": state}})}
 
 
@@ -236,7 +236,8 @@ def history_env(history):
     cw = boto3.client("cloudwatch")
     stub = Stubber(cw)
     stub.add_response("describe_alarm_history", {"AlarmHistoryItems": history},
-                      {"HistoryItemType": "StateUpdate", "StartDate": FIRST, "EndDate": LATE})
+                      {"AlarmTypes": ["MetricAlarm", "CompositeAlarm"], "HistoryItemType": "StateUpdate",
+                       "StartDate": FIRST, "EndDate": LATE})
     stub.activate()
     return stubbed(cw, LATE)
 
@@ -253,6 +254,13 @@ def test_alarm_history_fails_on_a_transition_with_no_row(loaded):
     r = ro.alarm_history(history_env([*HISTORY, item(DLQ, datetime(2026, 12, 9, 3, 40, tzinfo=UTC))]))
     assert not r.ok
     assert r.saw.startswith(f"not recorded: {DLQ} at 2026-12-09T03:40:00Z")
+
+
+def test_alarm_history_reads_composite_alarms_and_fails_on_one_with_no_row(loaded):
+    composite = "dev-interlock-component-watchdog"
+    r = ro.alarm_history(history_env([*HISTORY, item(composite, FIRST + timedelta(minutes=5), "ALARM", "CompositeAlarm")]))
+    assert not r.ok
+    assert r.saw.startswith(f"not recorded: {composite} at 2026-12-09T03:12:28Z")
 
 
 def test_alarm_history_skips_a_transition_in_a_check_window_naming_the_alarm(loaded):

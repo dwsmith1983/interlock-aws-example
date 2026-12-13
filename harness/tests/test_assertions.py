@@ -129,6 +129,18 @@ def test_first_deploy_heartbeat_alarm_is_expected():
     assert not ha.no_unexpected_alarm([*EXPORT, earlier], []).ok
 
 
+def test_first_deploy_watchdog_composite_alarm_is_expected():
+    composite = "dev-interlock-component-watchdog"
+    first = [alarm(composite, "ALARM", datetime(2026, 12, 9, 3, 8, 48, tzinfo=UTC)),
+             alarm(composite, "OK", datetime(2026, 12, 9, 3, 12, 48, tzinfo=UTC))]
+    assert ha.no_unexpected_alarm([*EXPORT, *first], []).ok
+    again = alarm(composite, "ALARM", FIRST + timedelta(minutes=20))
+    f = ha.no_unexpected_alarm([*EXPORT, *first, again], [])
+    assert not f.ok and f.saw == f"{composite} ALARM at 2026-12-09T03:27:28Z"
+    late = alarm(composite, "ALARM", FIRST + timedelta(minutes=31))
+    assert not ha.no_unexpected_alarm([*EXPORT, late], []).ok
+
+
 def test_other_alarm_state_fails():
     f = ha.no_unexpected_alarm([alarm(DLQ, "INSUFFICIENT_DATA", FIRST)], [])
     assert not f.ok and "INSUFFICIENT_DATA" in f.saw

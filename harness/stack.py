@@ -55,13 +55,20 @@ class Names:
 
     def dlq_alarm(self, key: str) -> str:
         """A DLQ's depth alarm (cloudwatch.tf:113): key is sr_control, sr_joblog,
-        alert or event_sink (cloudwatch.tf:18-23)."""
+        alert or event_sink (cloudwatch.tf:18-23), and from Interlock v0.12.0
+        sla_schedule or sink_delivery."""
         return f"{self.environment}-interlock-dlq-{key}-depth"
 
     def errors_alarm(self, key: str) -> str:
         """A Lambda function's Errors alarm (cloudwatch.tf:63): key is stream_router,
         orchestrator, sla_monitor, watchdog, event_sink or alert_dispatcher (cloudwatch.tf:8-15)."""
         return f"{self.environment}-interlock-{key}-errors"
+
+    def component_alarm(self, key: str) -> str:
+        """A component's composite alarm, from Interlock v0.12.0 the only one of
+        its members' alarms to notify: key is stream, execution, watchdog or
+        alerting."""
+        return f"{self.environment}-interlock-component-{key}"
 
     def rule(self, suffix: str) -> str:
         """alert-events, cw-alarm-alert, sns-<level> (eventbridge.tf:69, 253, 163)."""

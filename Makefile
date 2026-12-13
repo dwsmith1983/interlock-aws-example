@@ -13,7 +13,7 @@ AWS_REGION ?= ap-southeast-1
 
 # Interlock commit the module source and the Lambda binaries both come from.
 # deploy/terraform/interlock.tf must pin the same ref (make check-interlock-ref).
-INTERLOCK_REF := 483da4360347ff89e9ba2421c8067784c83ba222
+INTERLOCK_REF := a583b5b7e6baecb43e7f3c2dfad839676ef17774
 INTERLOCK_REPO := https://github.com/dwsmith1983/interlock.git
 INTERLOCK_SOURCE := git::$(INTERLOCK_REPO)//deploy/terraform?ref=$(INTERLOCK_REF)
 INTERLOCK_HANDLERS := stream-router orchestrator sla-monitor watchdog event-sink alert-dispatcher
