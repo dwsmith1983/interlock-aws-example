@@ -20,10 +20,41 @@ resource "aws_lambda_function" "run_calendar" {
   environment {
     variables = {
       INTERLOCK_CONTROL_TABLE = module.interlock.control_table_name
+      STACK_START             = time_static.stack_start.rfc3339
     }
   }
 
   tags = var.tags
+}
+
+# The time of the first apply, kept on later ones. The generator writes
+# nothing due more than one slot before it first ran, so the run calendar
+# writes no RUN# row for a key whose trigger needed such a delivery. Recorded
+# once the generator, the landing path and Interlock exist, so every delivery
+# due after it lands and is seen.
+#
+# Once the generator runs again after a pause,
+# `terraform apply -replace=time_static.stack_start` keeps keys due in the
+# gap that have no RUN# row yet from being scheduled. Rows already written
+# stay, and their reminders need a STOP_REMINDERS row written by hand.
+resource "time_static" "stack_start" {
+  depends_on = [
+    module.interlock,
+    aws_cloudwatch_event_target.feed_generator,
+    aws_lambda_permission.feed_generator,
+    aws_iam_role_policy.feed_generator_s3,
+    aws_iam_role_policy.feed_generator_kms,
+    aws_s3_bucket_notification.telecom_data,
+    aws_lambda_event_source_mapping.bronze_consumer,
+    aws_iam_role_policy.bronze_consumer_s3,
+    aws_iam_role_policy.bronze_consumer_interlock,
+    aws_iam_role_policy.bronze_consumer_logs,
+    aws_cloudwatch_event_target.daily_sensor,
+    aws_lambda_permission.daily_sensor_eventbridge,
+    aws_iam_role_policy.daily_sensor_dynamodb,
+    aws_iam_role_policy.daily_sensor_kms,
+    aws_iam_role_policy.daily_sensor_logs,
+  ]
 }
 
 locals {

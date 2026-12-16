@@ -1,5 +1,6 @@
-"""Run calendar: RUN# rows for run keys whose cutoff is ahead, and one
-STOP_REMINDERS row per never run key once its reminders have gone out."""
+"""Run calendar: RUN# rows for run keys whose cutoff is ahead and whose data
+falls due after the stack started, and one STOP_REMINDERS row per never run
+key once its reminders have gone out."""
 from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -23,6 +24,7 @@ from pipelines.timing import FEEDS, TIMINGS
 
 # tyo 10:15 and lon 01:15 on 12-08, lax 17:15 on 12-07; no clock change before March 2027.
 NOW = datetime(2026, 12, 8, 1, 15, tzinfo=UTC)
+STARTED = datetime(2026, 11, 1, tzinfo=UTC)  # long before every run date here
 PASS = timedelta(minutes=5)  # Interlock's watchdog schedule, the module default
 GRACE = timedelta(minutes=1)  # a reminder may go out this early
 
@@ -57,7 +59,7 @@ def ttl(template, feed, run_key):
 
 
 def test_run_rows_cover_local_yesterday_to_tomorrow_where_the_cutoff_is_ahead(table):
-    assert write_runs(table, NOW) == {"written": len(table.writes), "already": 0}
+    assert write_runs(table, NOW, STARTED) == {"written": len(table.writes), "already": 0}
     rows = table.items("RUN#")
     want = {(f"PIPELINE#{t}-{f}", f"RUN#{k}") for f, zone in FEEDS.items() for t in TIMINGS
             for n in (-1, 0, 1) for k in run_keys(t, f, NOW.astimezone(ZoneInfo(zone)).date() + timedelta(n))
@@ -77,12 +79,12 @@ def test_run_rows_cover_local_yesterday_to_tomorrow_where_the_cutoff_is_ahead(ta
 
 def test_run_dates_next_to_a_clock_change_get_no_rows(table, caplog):
     # US clocks go forward on 2027-03-14; the scenario module has no plan for it or the day before.
-    write_runs(table, datetime(2027, 3, 13, 12, tzinfo=UTC))
+    write_runs(table, datetime(2027, 3, 13, 12, tzinfo=UTC), STARTED)
     assert {pk.rpartition("-")[2] for pk, _ in table.writes} == {"tyo", "sin", "lon"}
     for feed in ("nyc", "lax"):
         for day in ("2027-03-13", "2027-03-14"):
             assert f"feed {feed}: run date {day} skipped" in caplog.text
-    write_runs(table, datetime(2027, 3, 14, 12, tzinfo=UTC))
+    write_runs(table, datetime(2027, 3, 14, 12, tzinfo=UTC), STARTED)
     assert {f"PIPELINE#silver-cdr-day-{f}" for f in ("nyc", "lax")} <= {
         pk for pk, sk in table.writes if sk.startswith("RUN#2027-03-15")}
 
@@ -91,7 +93,7 @@ def test_every_run_row_lies_in_the_watchdog_read_window(table):
     # Interlock reads RUN# keys from 8 days before to 2 days after its UTC date.
     for h in range(24):
         now, before = datetime(2026, 12, 8, h, tzinfo=UTC), len(table.writes)
-        write_runs(table, now)
+        write_runs(table, now, STARTED)
         new = {(pk, date.fromisoformat(sk[4:14])) for pk, sk in table.writes[before:]}
         assert all(now.date() - timedelta(8) <= d <= now.date() + timedelta(2) for _, d in new)
         if h == 15:  # Tokyo's midnight: its local tomorrow is UTC today + 2
@@ -99,10 +101,61 @@ def test_every_run_row_lies_in_the_watchdog_read_window(table):
 
 
 def test_a_second_run_rewrites_nothing(table):
-    first = write_runs(table, NOW)
+    first = write_runs(table, NOW, STARTED)
     rows = table.items("RUN#")
-    assert write_runs(table, NOW + timedelta(minutes=10)) == {"written": 0, "already": first["written"]}
+    assert write_runs(table, NOW + timedelta(minutes=10), STARTED) == {"written": 0, "already": first["written"]}
     assert len(table.writes) == first["written"] and table.items("RUN#") == rows
+
+
+def utc(day, hour, minute=0):  # London keeps UTC in December, so these are its local times too
+    return datetime(2026, 12, day, hour, minute, tzinfo=UTC)
+
+
+def run_rows(table, template, feed):
+    return {sk.removeprefix("RUN#") for pk, sk in table.items("RUN#") if pk == f"PIPELINE#{template}-{feed}"}
+
+
+# The generator writes no delivery due more than one slot before it first
+# ran, so a key whose trigger needed one could never complete.
+@pytest.mark.parametrize("start, days", [
+    (utc(8, 0, 30), {"2026-12-08", "2026-12-09"}),  # hour 00 of 12-08 lands at 01:05
+    (utc(8, 2), {"2026-12-09"}),  # 12-08's hour 00 landed at 01:05, 12-07 closes at 03:00
+    (utc(8, 12, 30), {"2026-12-09"}),
+])
+def test_a_daily_cdr_row_needs_every_hour_of_its_day_to_land_after_the_start(table, start, days):
+    write_runs(table, start + PASS, start)
+    assert run_rows(table, "silver-cdr-day", "lon") == days
+
+
+def test_no_feed_gets_a_daily_cdr_row_for_the_day_the_stack_started_in(table):
+    start = utc(8, 12, 30)
+    write_runs(table, start + PASS, start)
+    for feed, zone in FEEDS.items():
+        today = start.astimezone(ZoneInfo(zone)).date()
+        assert run_rows(table, "silver-cdr-day", feed) == {str(today + timedelta(1))}
+
+
+@pytest.mark.parametrize("feed, written", [
+    ("lon", False),  # 17:30 there: the on-time close marker landed at 17:05
+    ("nyc", True),  # 12:30 there: the slow close marker is due at 18:10
+])
+def test_a_banking_row_needs_its_close_marker_to_land_after_the_start(table, feed, written):
+    start = utc(8, 17, 30)
+    write_runs(table, start + PASS, start)
+    assert ("2026-12-08" in run_rows(table, "banking-close", feed)) == written
+
+
+@pytest.mark.parametrize("feed, start, run_key, written", [
+    ("lon", utc(8, 12, 30), "2026-12-08T11", False),  # landed at 12:05, closes at 12:50
+    ("lon", utc(8, 12, 5), "2026-12-08T11", False),  # lands at the start itself
+    ("lon", utc(8, 12, 4), "2026-12-08T11", True),  # lands a minute after the start
+    ("lon", utc(8, 12, 30), "2026-12-08T12", True),  # lands at 13:05
+    ("lon", utc(8, 10, 20), "2026-12-08T09", True),  # slow: partial at 10:05, complete at 10:40
+    ("lax", utc(8, 20), "2026-12-08T13", True),  # never, at noon there, closes at 14:50
+])
+def test_an_hourly_row_needs_its_complete_data_to_land_after_the_start(table, feed, start, run_key, written):
+    write_runs(table, start + PASS, start)
+    assert (run_key in run_rows(table, "silver-cdr-hour", feed)) == written
 
 
 @pytest.mark.parametrize("template", sorted(TIMINGS))
@@ -156,10 +209,13 @@ def test_a_stops_run_long_after_the_stop_time_still_writes_the_row_and_one_befor
 
 def test_the_handler_runs_the_job_its_rule_names(table, monkeypatch):
     class Clock(datetime):  # past the stop time of lax's never hour 03 on 12-08
-        now = staticmethod(lambda tz: datetime(2026, 12, 8, 18, tzinfo=tz))
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 12, 8, 18, tzinfo=tz)
 
     monkeypatch.setattr(handler, "_table", lambda: table)
     monkeypatch.setattr(handler, "datetime", Clock)
+    monkeypatch.setenv("STACK_START", "2026-11-01T00:00:00Z")
     assert lambda_handler({"write": "stops"}, None)["written"] > 0
     assert {sk.partition("#")[0] for _, sk in table.writes} == {"STOP_REMINDERS"}
     before = len(table.writes)
@@ -169,10 +225,42 @@ def test_the_handler_runs_the_job_its_rule_names(table, monkeypatch):
         lambda_handler({"write": "other"}, None)
 
 
+def test_the_runs_job_reads_the_stack_start(table, monkeypatch):
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return utc(8, 17, 35).astimezone(tz)
+
+    monkeypatch.setattr(handler, "_table", lambda: table)
+    monkeypatch.setattr(handler, "datetime", Clock)
+    monkeypatch.setenv("STACK_START", "2026-12-08T17:30:00Z")
+    lambda_handler({"write": "runs"}, None)
+    assert "2026-12-08" not in run_rows(table, "banking-close", "lon")
+    assert "2026-12-08" in run_rows(table, "banking-close", "nyc")
+
+
+@pytest.mark.parametrize("value, message", [
+    (None, "STACK_START is not set"),
+    ("", "STACK_START is not set"),
+    *((v, "STACK_START must be an RFC 3339 UTC time") for v in (
+        "yesterday", "2026-12-08", "2026-12-08T17:30:00", "2026-12-08T17:30:00+09:00")),
+])
+def test_either_job_refuses_a_missing_or_malformed_stack_start(table, monkeypatch, value, message):
+    monkeypatch.setattr(handler, "_table", lambda: table)
+    if value is None:
+        monkeypatch.delenv("STACK_START", raising=False)
+    else:
+        monkeypatch.setenv("STACK_START", value)
+    for job in ("runs", "stops"):
+        with pytest.raises(ValueError, match=message):
+            lambda_handler({"write": job}, None)
+    assert table.writes == []
+
+
 def test_a_failed_write_raises(table):
     class Throttled:
         def put_item(self, **kw):
             raise ClientError({"Error": {"Code": "ProvisionedThroughputExceededException"}}, "PutItem")
 
     with pytest.raises(ClientError):
-        write_runs(Throttled(), NOW)
+        write_runs(Throttled(), NOW, STARTED)
