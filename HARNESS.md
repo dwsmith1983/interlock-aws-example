@@ -1,6 +1,6 @@
 # Test harness
 
-The harness checks that a deployed stack of this example does what Interlock's documentation says: `make verify` judges each run key against the scenario plan, and most `make check-<name>` targets each test one feature. Every target runs against a live stack in AWS, so deploy one first as [README.md](README.md#build-and-deploy) describes.
+The harness checks that a deployed stack of this example does what Interlock's documentation says: `make verify` judges each run key against the scenario plan, and most `make check-<name>` targets each test one feature. Every target runs against a live stack in AWS, so deploy one first as [README.md](README.md#deploy) describes.
 
 ## Verify
 

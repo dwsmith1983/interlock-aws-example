@@ -1,10 +1,158 @@
 # interlock-aws-example
 
-A demo stack for [Interlock](https://github.com/dwsmith1983/interlock) on AWS. A generator writes small JSON files for five feeds on a fixed scenario plan, a consumer turns each file into an Interlock sensor row, and Interlock runs Lambda rollups, watches their SLAs and sends alerts. `make verify` then compares what Interlock recorded with the plan.
+A stack you deploy to your own AWS account to watch [Interlock](https://github.com/dwsmith1983/interlock) v0.12.0 at work, then tear down.
 
-**Interlock framework:** [github.com/dwsmith1983/interlock](https://github.com/dwsmith1983/interlock) | [Documentation](https://dwsmith1983.github.io/interlock)
+## What this example shows
 
-## Architecture
+Interlock is a safety controller for data pipelines on AWS. Your data writes small sensor rows to a DynamoDB table, and Interlock decides from them when a pipeline may run, runs its job, and alerts when a run misses its SLA, fails, or gets data after it finished. It ships as a Terraform module ([code](https://github.com/dwsmith1983/interlock), [docs](https://dwsmith1983.github.io/interlock/docs/)). This example deploys that module with 15 pipelines and a generator that feeds them on a fixed plan, so every feature below fires at a time you can predict.
+
+## Terms
+
+- **Feed**: one of five simulated data sources, `tyo`, `sin`, `lon`, `nyc` and `lax`, each in its own time zone. Every pipeline exists once per feed, for example `silver-cdr-hour-tyo`.
+- **CDR**: call detail records, the telecom data the hourly and daily CDR pipelines (`silver-cdr-hour`, `silver-cdr-day`) roll up. The generator makes up a few rows per file.
+- **Run key**: the period a run is for, local to the feed: `YYYY-MM-DDThh` for the hourly CDR, `YYYY-MM-DD` for the daily CDR and banking close. Interlock's docs call it the run date.
+- **Landing file**: one JSON file the generator writes to S3 for a feed and run key. A **partial file** holds part of the period and does not start the run, the **complete file** does, and a **straggler** lands after the run completed, with more data for the same key. The daily CDR also needs a **partner file** for its day. For banking close, the close of business of a feed's day, the complete file is called the close file.
+- **Sensor row**: an item in Interlock's control table, `PK` `PIPELINE#<pipeline>` and `SK` `SENSOR#<sensor>#<run key>`, whose `data` map Interlock checks before it starts a run. The bronze consumer writes one for each landing file.
+- **Trigger**: the sensor row value that starts a run, for example `complete` = true in the hourly CDR's `hourly-status` row. Validation rules are further checks on other rows that must pass too.
+- **Evaluation window**: how long, and how often, Interlock rechecks the validation rules after the trigger passes. If they still fail at its end, the execution ends without running the job.
+- **Rollup**: the job every pipeline runs, a Lambda that reads the run key's landing files and writes one summary object to `silver/` or `gold/` in the bucket.
+- **Event**: a named record, for example `JOB_COMPLETED`, that Interlock writes to its events table, `{env}-interlock-events`. Most types are also sent as an alert.
+- **SLA warning and breach**: each pipeline has a deadline per run key. While the run has not finished, `SLA_WARNING` fires a set time before the deadline and `SLA_BREACH` at it. When the run ends, its verdict is `SLA_MET` or `SLA_BREACH`.
+- **Cutoff**: the latest time a run key may start on its own. Past it, a key that has not run is closed with `SENSOR_DEADLINE_EXPIRED`.
+- **Watchdog**: Interlock's Lambda that runs every 5 minutes. It schedules SLA alerts, closes keys at their cutoff and sends reminders.
+- **RUN# row**: an item with `SK` `RUN#<run key>` that tells Interlock a run is expected for that key. Without it the key gets no scheduled `SLA_WARNING` or `SLA_BREACH`, and the watchdog does not close it at its cutoff. The run calendar writes them.
+- **Watch window**: how long after a run completes a repeated trigger write counts as late data and reruns the key.
+- **Criticality**: a pipeline's level in the mapping file, `critical` or `high` here. It sets the reminder interval and the SNS topic that pages.
+- **Open problem**: a `PROBLEM#` row that an alert such as `SLA_BREACH` or `SENSOR_DEADLINE_EXPIRED` opens for its pipeline and run key. It clears once the key's run finishes (for `SLA_BREACH`) or completes (for `SENSOR_DEADLINE_EXPIRED`). Until then the watchdog repeats it as a reminder at its level's interval, and a `STOP_REMINDERS` row stops the reminders without clearing it.
+
+## Scenarios and features
+
+Each run key plays one of five scenarios, chosen by `pipelines/scenario.py`:
+
+| Scenario | What happens | Interlock feature | Docs |
+|----------|--------------|-------------------|------|
+| `on-time` | The complete file lands on time, the job runs once | Sensor trigger, `lambda` job, `JOB_COMPLETED` and `SLA_MET` | [Pushing Sensor Data](https://dwsmith1983.github.io/interlock/docs/configuration/pipelines/#pushing-sensor-data), [lambda job](https://dwsmith1983.github.io/interlock/docs/configuration/triggers/#lambda) |
+| `slow` | A partial file on time, the complete file after the breach | `SLA_WARNING` and `SLA_BREACH` at their scheduled times, then `SLA_BREACH` again as the verdict when the late run ends | [Deadline Evaluation](https://dwsmith1983.github.io/interlock/docs/configuration/schedules/#deadline-evaluation) |
+| `never` | A partial file at most, never the complete one | Warning and breach, then the cutoff closes the key with `SENSOR_DEADLINE_EXPIRED`, which reminds until a `STOP_REMINDERS` row stops it | [Cutoff](https://dwsmith1983.github.io/interlock/docs/configuration/schedules/#cutoff), [Reminders](https://dwsmith1983.github.io/interlock/docs/reference/alerting/#reminders), [Stopping Reminders](https://dwsmith1983.github.io/interlock/docs/guides/stopping-reminders/) |
+| `late` | The complete file on time, then a straggler after the run | Watch window: `LATE_DATA_ARRIVAL` and an automatic rerun (`RERUN_ACCEPTED`, `JOB_COMPLETED`) | [Watch window](https://dwsmith1983.github.io/interlock/docs/configuration/pipelines/#watch-window) |
+| `fail-once` | The complete file on time, the rollup fails its first attempt | `JOB_FAILED`, then one retry under `maxCodeRetries` about a minute later | [Retry Budgets](https://dwsmith1983.github.io/interlock/docs/configuration/pipelines/#retry-budgets) |
+
+The pipeline setup shows the rest:
+
+| Setup | What happens | Interlock feature | Docs |
+|-------|--------------|-------------------|------|
+| The run calendar Lambda | Writes a `RUN#` row for each run key ahead of time | Expected run dates, which give a key its scheduled SLA alerts and its cutoff | [Expected Run Dates](https://dwsmith1983.github.io/interlock/docs/configuration/schedules/#expected-run-dates) |
+| Daily CDR pipelines | Triggered once every hour of the day has completed, then wait up to 3h15m for the partner file | Trigger condition, a second validation rule, evaluation window | [Trigger Condition](https://dwsmith1983.github.io/interlock/docs/configuration/schedules/#trigger-condition), [Evaluation Window](https://dwsmith1983.github.io/interlock/docs/configuration/schedules/#evaluation-window) |
+| Banking close pipelines | Run only if the close file landed at most 600 seconds after its plan | Validation rule with `lte` | [Validation Rules](https://dwsmith1983.github.io/interlock/docs/configuration/pipelines/#validation-rules) |
+| The mapping file | Banking close is `critical` (reminders every 30 minutes), the CDR pipelines `high` (every 2 hours) | Criticality levels and reminder intervals | [Mapping File](https://dwsmith1983.github.io/interlock/docs/configuration/mapping/) |
+| Two SNS topics | Problem events page the topic of their level, CloudWatch alarms the critical one | Paging by criticality | [Paging by Criticality](https://dwsmith1983.github.io/interlock/docs/reference/alerting/#paging-by-criticality) |
+
+## What it costs
+
+The demo moves very little data: a few hundred small JSON files a day. Rough daily volumes, counted from the code:
+
+| Resource | What drives it | About per day |
+|----------|----------------|---------------|
+| Lambda | Generator every 5 minutes (288), consumer per batch of landing files (under 200 files), rollups (about 180 runs with retries and reruns), run calendar (312), daily sensor (about 140), plus Interlock's six functions (the watchdog alone runs 288 times) | about 1,100 short invocations of the example's functions at 128 to 256 MB, plus Interlock's |
+| Step Functions | One execution per run key that triggers, plus one per rerun and per retry | about 180 executions |
+| DynamoDB | On demand: sensor, `RUN#` and stop rows, Interlock's own rows, events | low thousands of writes |
+| S3 | Small JSON objects, expired after `data_retention_days` (7) | a few hundred puts |
+| SQS | Landing queue, Interlock's alert queue | a few hundred messages |
+| CloudWatch | Logs kept `log_retention_days` (7), Interlock's alarms | small |
+| KMS | Only with `enable_cmk_encryption`: one key | |
+
+At these volumes the bill should stay small, a few dollars a month, with Step Functions transitions and CloudWatch alarms the items to watch. This is an estimate from the code, not a measured bill: check Cost Explorer after a day of running. Teardown removes everything.
+
+## Prerequisites
+
+- A git clone of this repository, with `make`, `bash` and `git` on the host. The Makefile streams the tracked files into its containers.
+- AWS CLI v2 with credentials, or a profile, for the account you deploy to.
+- Docker running. `make deploy` builds Interlock's Lambdas and renders and checks the pipeline files in containers.
+- Terraform 1.5 or later on the host. State stays local in `deploy/terraform`: there is no backend. `make tf-init` downloads the `hashicorp/aws` and `hashicorp/time` providers and the Interlock module, once per clone, before the first `make deploy`.
+- `zip` and `zipinfo`, which pack the example's Lambda zips on the host.
+- IAM rights to create what the stack uses: Lambda functions, event source mappings and permissions, IAM roles and inline policies, S3, SQS, SNS, DynamoDB tables and streams, Step Functions, EventBridge rules and a custom bus, an EventBridge Scheduler group, CloudWatch log groups, metric alarms and composite alarms, and a KMS key and alias when `enable_cmk_encryption` is set.
+
+Slack is optional for a first deploy. Without it the alert dispatcher only writes each alert to its log, and you still have:
+
+- the events table, `{env}-interlock-events`, with every event Interlock published
+- the Lambda logs, `/aws/lambda/{env}-interlock-alert-dispatcher` among them
+- email from the `{env}-interlock-alerts-critical` and `-high` topics, if you set `alert_email` and accept the confirmation mail AWS sends
+
+To post to Slack, create a Slack app with a bot token that has the `chat:write` scope and invite the bot to the channel. Store the token as a plain text secret in the deploy region, as `deploy/terraform/terraform.tfvars.example` shows, then set `slack_secret_arn` to the full ARN and `slack_channel_id` to the channel ID. The checks in [HARNESS.md](HARNESS.md) that change the stack need Slack.
+
+## Deploy
+
+```bash
+cp deploy/terraform/terraform.tfvars.example deploy/terraform/terraform.tfvars
+# Edit terraform.tfvars: aws_region is required, the rest is optional.
+make tf-init
+make deploy
+```
+
+Set `aws_region` to the region to deploy to. The optional values are `environment` (default `dev`, the `{env}` prefix of every name), the Slack values, `alert_email`, `enable_cmk_encryption` and the tuning values listed in the file.
+
+The Makefile does not read `terraform.tfvars`. It takes the environment from `ENVIRONMENT`, default `dev`, to render the pipeline files and to name the AWS resources its targets call. If you set `environment` in `terraform.tfvars` to something other than `dev`, pass the same value to every make target: `make deploy ENVIRONMENT=<env>`, `make verify ENVIRONMENT=<env>`, `make tf-destroy ENVIRONMENT=<env>` and so on.
+
+`make deploy` builds the Lambda zips, renders the 15 pipeline files and the mapping file into `build/rendered/` and loads them with Interlock's own config checks, runs `terraform apply` (which asks you to confirm), then disables and enables the generator and run calendar schedules, since EventBridge `rate()` rules can stall after an apply. Once the stack exists, the make targets that need the region read it back from the stack's `aws_region` output, which needs terraform on the host and `make tf-init`. A plain `make` ignores an `AWS_REGION` exported in the shell, and `make <target> AWS_REGION=<region>` overrides the output.
+
+## The first hour
+
+All times are wall clock in the feed's zone. Every feed's zone is a whole number of hours off UTC, so the hourly marks below fall at the same minutes past the hour in UTC.
+
+1. The generator runs every 5 minutes and writes the deliveries that fell due in its slot or the one before. It never writes files that were due earlier than that, so nothing lands for the time more than a few minutes before the deploy. Hourly files land at about :05 past each hour for every feed, and at about :40 for slow and late keys. The daily CDR and banking files land at the local times in the table under [Pipelines](#pipelines).
+2. Seconds after a file lands, the bronze consumer writes its sensor row. A row that passes the trigger starts a Step Functions execution, which invokes the rollup Lambda. `JOB_COMPLETED` follows within a minute or two, then `SLA_MET` for an on-time key. A fail-once key shows `JOB_FAILED` first and its retry about a minute later.
+3. The run calendar writes `RUN#` rows once an hour, so the first ones can take up to an hour to appear. Until then no key gets a scheduled `SLA_WARNING` or `SLA_BREACH`, though a run that ends still gets its `SLA_MET` or `SLA_BREACH` verdict. To write them at once, invoke the run calendar by hand (below).
+4. Run keys whose data was due before the deploy are not scheduled. Terraform records the stack start once, during the first apply, and the run calendar writes no `RUN#` row for a key whose complete file was due before it, or for a daily CDR key when the complete file of any of its hours was. Those keys get no SLA alerts and no cutoff, so apart from never keys the first SLA alerts and cutoffs belong to keys whose data arrives after the deploy. This leaves out the hourly keys whose complete files were due just before the deploy, a banking close key whose close file was due before it, and a daily CDR key whose first hours were (in most feeds, the key of the local day under way). A never hourly or banking key has no complete file, so it keeps its `RUN#` row and ends as planned.
+5. Once a key has its `RUN#` row, the watchdog (every 5 minutes) schedules its SLA alerts. Slow and never hourly keys warn at about :20 and breach at about :30. Most hours, though not every hour, have at least one such key across the five feeds. At about :40 the slow keys' complete files land and their runs end with a second `SLA_BREACH`, and the late keys' stragglers bring `LATE_DATA_ARRIVAL`, `RERUN_ACCEPTED` and a second `JOB_COMPLETED`. A straggler whose complete file never landed has no run to join: the bronze consumer refuses it, SQS delivers it again for about an hour, then moves it to `{env}-landing-dlq`.
+6. At the cutoff, :50 for an hourly key, a never key is closed with `SENSOR_DEADLINE_EXPIRED` on the next watchdog pass.
+7. Later, that open problem reminds at its level's interval: every 2 hours for an hourly never key. The run calendar writes the key's `STOP_REMINDERS` row 2.5 intervals after the cutoff, 5 hours for the CDR pipelines and 75 minutes for banking close, so each never key gets about two reminders and then one `REMINDERS_STOPPED`.
+
+With Slack set, the first alert of a run key starts a thread in the channel (for an on-time key, its `JOB_COMPLETED`). Later alerts of the key, reminders among them, reply in its thread and do not show in the channel. That makes about 130 threads a day, one per run key. `INFRA_ALARM` messages post in the channel on their own. A first deploy raises the `{env}-interlock-watchdog-heartbeat` alarm and the `{env}-interlock-component-watchdog` composite once, before the watchdog's first run, and both go back to `OK`. With `alert_email` set, expect over a hundred mails a day: every `JOB_FAILED`, `SLA_BREACH`, `SENSOR_DEADLINE_EXPIRED`, reminder and stop pages its level's topic.
+
+### How to look
+
+Set `{env}` to your environment (default `dev`) and `<region>` to your region. The bucket name and the state machine ARN come from the Terraform outputs.
+
+```bash
+# Landing files
+bucket=$(terraform -chdir=deploy/terraform output -raw telecom_data_bucket)
+aws s3 ls "s3://$bucket/raw/" --recursive --region <region>
+
+# Sensor rows of one pipeline (use "RUN#" for its RUN# rows)
+aws dynamodb query --region <region> --table-name {env}-interlock-control \
+  --key-condition-expression 'PK = :pk AND begins_with(SK, :prefix)' \
+  --expression-attribute-values '{":pk": {"S": "PIPELINE#silver-cdr-hour-tyo"}, ":prefix": {"S": "SENSOR#"}}'
+
+# Events of one pipeline, oldest first
+aws dynamodb query --region <region> --table-name {env}-interlock-events \
+  --key-condition-expression 'PK = :pk AND SK < :letters' \
+  --expression-attribute-values '{":pk": {"S": "PIPELINE#silver-cdr-hour-tyo"}, ":letters": {"S": "A"}}' \
+  --query 'Items[].[date.S, eventType.S]' --output text
+
+# Events of one type across every pipeline, in the last hour
+from=$(( ($(date +%s) - 3600) * 1000 ))
+aws dynamodb query --region <region> --table-name {env}-interlock-events --index-name GSI1 \
+  --key-condition-expression 'eventType = :type AND #ts > :from' \
+  --expression-attribute-names '{"#ts": "timestamp"}' \
+  --expression-attribute-values '{":type": {"S": "SLA_WARNING"}, ":from": {"N": "'"$from"'"}}' \
+  --query 'Items[].[pipelineId.S, date.S]' --output text
+
+# Step Functions executions, newest first
+aws stepfunctions list-executions --region <region> --max-results 10 \
+  --state-machine-arn "$(terraform -chdir=deploy/terraform output -raw interlock_sfn_arn)" \
+  --query 'executions[].[name, status, startDate]' --output table
+
+# The alert dispatcher log: without Slack it logs every alert
+aws logs tail /aws/lambda/{env}-interlock-alert-dispatcher --since 1h --region <region>
+
+# Write the RUN# rows now instead of waiting for the hourly job
+aws lambda invoke --region <region> --function-name {env}-run-calendar \
+  --cli-binary-format raw-in-base64-out --payload '{"write": "runs"}' /dev/stdout
+```
+
+To judge the whole stack against the scenario plan, run `make verify`. It reads the events table and compares each run key with what `pipelines/scenario.py` expects. An hourly key is judged about 3 hours after its hour begins, and every pipeline type has a judged key after about two days. [HARNESS.md](HARNESS.md) covers its output, the read-only checks, the checks that change the stack and the release runbook.
+
+## How it works
 
 ```
 EventBridge cron(0/5 * * * ? *)
@@ -37,46 +185,27 @@ Interlock watchdog, sla-monitor, event-sink and alert-dispatcher
   -> events table, Slack, SNS topics {env}-interlock-alerts-critical and -high
 ```
 
-| Layer | What it holds | Written by |
-|-------|---------------|------------|
-| **Raw** (`raw/`) | One small JSON file per planned delivery | `{env}-feed-generator`, every 5 minutes |
-| **Silver** (`silver/`) | One JSON rollup per hourly or daily CDR run key | `{env}-cdr-rollup-hour` and `{env}-cdr-rollup-day`, run by Interlock |
-| **Gold** (`gold/`) | One JSON rollup per banking close | `{env}-banking-rollup`, run by Interlock |
+The bronze consumer keeps its name from an earlier version: it writes sensor rows only, no data layer. A pipeline runs when its trigger sensor row passes, and no pipeline has a cron schedule.
 
-The bronze consumer keeps its name from an earlier version: it writes sensor rows only, no data layer.
+### Pipelines
 
-### Interlock Orchestration
+Three templates run once per feed, 15 pipelines in all. `make render` writes them and the mapping file from `pipelines/render.py`, with every time from `pipelines/timing.py`. Times are wall clock in the feed's zone, from the start of the run key's period (`H` is the run hour, `D+1` the day after the run date):
 
-Three templates run once per feed (`tyo`, `sin`, `lon`, `nyc`, `lax`, each in its own zone), 15 pipelines.
-`make render` writes them and the mapping file into `build/rendered/` from `pipelines/render.py`, with
-every time from `pipelines/timing.py`; `make tf-check` loads them with interlock's own config checks.
-Templates: `silver-cdr-hour-<feed>` and `silver-cdr-day-<feed>` (level high), `banking-close-<feed>` (critical).
-`pipelines/scenario.py` decides which scenario each feed plays per run key and when its data lands. It does not
-cover DST changes: for London, New York and Los Angeles it refuses the day of a clock change (23 or 25 hours) and
-the day before it, whose plans reach into the change day. The next change is in March 2027.
+| Pipeline | Level | Trigger | Other rule | Job | SLA warning, breach | Cutoff | Watch window |
+|----------|-------|---------|------------|-----|---------------------|--------|--------------|
+| `silver-cdr-hour-<feed>` | high | `hourly-status` `complete` = true | none | `{env}-cdr-rollup-hour` | H+1:20, H+1:30 | H+1:50 | 1h |
+| `silver-cdr-day-<feed>` | high | `daily-status` `all_hours_complete` = true | `partner-file` exists | `{env}-cdr-rollup-day` | D+1 01:30, 02:00 | D+1 03:00 | 4h |
+| `banking-close-<feed>` | critical | `cob_status` `complete` = true | `consumer_lag` `lag_seconds` <= 600 | `{env}-banking-rollup` | 17:45, 18:00 | 19:00 | 3h |
 
-A pipeline runs when its trigger sensor row passes; no pipeline has a cron schedule. The bronze consumer writes one row per period from the landing files, and the daily sensor writes `daily-status` from the hourly rollups. The run calendar writes the `RUN#` rows that give each run key its SLA alerts and its cutoff, and a `STOP_REMINDERS` row for each never key once two reminders have gone out.
+When the files land:
 
-Times are wall clock in the feed's zone, from the start of the run key's period (`H` is the run hour, `D+1` the day after the run date):
+- Hourly CDR, hour H: on time at H+1:05, the slow complete file and the late straggler at H+1:40.
+- Daily CDR, day D: the partner file at D+1 00:30 (slow at 02:15), the late CDR straggler at D+1 03:30. Its trigger, `daily-status`, passes once every hour of D has completed, the last rollup at about D+1 00:05.
+- Banking close, day D: the close file at 17:05 (slow at 18:10), backdated transactions as the straggler at 18:40.
 
-| Pipeline | Trigger | Other rule | Job | SLA warning, breach | Cutoff | Watch window |
-|----------|---------|------------|-----|---------------------|--------|--------------|
-| `silver-cdr-hour-<feed>` | `hourly-status` `complete` = true | none | `{env}-cdr-rollup-hour` | H+1:20, H+1:30 | H+1:50 | 1h |
-| `silver-cdr-day-<feed>` | `daily-status` `all_hours_complete` = true | `partner-file` exists | `{env}-cdr-rollup-day` | D+1 01:30, 02:00 | D+1 03:00 | 4h |
-| `banking-close-<feed>` | `cob_status` `complete` = true | `consumer_lag` `lag_seconds` <= 600 | `{env}-banking-rollup` | 17:45, 18:00 | 19:00 | 3h |
+The daily CDR evaluates every 5 minutes for up to 3h15m, so one evaluation can wait from hour 23's rollup for the partner file until past the cutoff. A banking file also writes `consumer_lag#<date>`: how late the file landed in S3 against its plan.
 
-The daily CDR evaluates every 5 minutes for up to 3h15m, so one evaluation can wait from hour 23's rollup for the partner file until past the cutoff. Open problems remind every 30 minutes at level critical and every 2 hours at level high.
-
-### Run Keys and Sensor Rows
-
-- A run key is `YYYY-MM-DDThh` for the hourly CDR and `YYYY-MM-DD` for the daily types, local to the feed.
-- A sensor row sits under `PK` `PIPELINE#<pipeline>` with `SK` `SENSOR#<sensor>#<run key>`, for example `SENSOR#hourly-status#2026-12-08T05`. Its `data` holds `date` (local), `hour` for an hourly row, `updatedAt` in epoch ms and the field the rule reads. Its `ttl` is 9 days after the run key's cutoff.
-- Every sensor write is conditional, so a write that passes the trigger happens once per run key: Interlock reads a repeat of one as late data and reruns the date. The late scenario's straggler is the one intended repeat.
-- A banking file also writes `consumer_lag#<date>`: how late the file landed in S3 against its plan, which the validation rule bounds at 600 seconds.
-- The daily sensor adds each completed hour to a set on `daily-status#D` and sets `all_hours_complete` once every hour of D is in it. A rerun's `JOB_COMPLETED` adds nothing.
-- Interlock invokes the rollup synchronously with its default run object (`pipelineId`, `date`, `par_day`, `par_hour`, `scheduleId`, `runId`). An error is `JOB_FAILED`, and Interlock retries the job once. The rollup fails on a run key the plan has no run for, on a fail-once key's first attempt and when a complete file the period needs is missing. The hourly rollup also checks its complete file's row count against the `hourly-status` row.
-
-## Feeds and Scenarios
+### Scenarios
 
 | Feed | Zone |
 |------|------|
@@ -86,25 +215,21 @@ The daily CDR evaluates every 5 minutes for up to 3h15m, so one evaluation can w
 | `nyc` | America/New_York |
 | `lax` | America/Los_Angeles |
 
-Each run key plays one of five scenarios. The generator writes what `pipelines/scenario.py` plans for it, and `make verify` expects the events listed here, counted per type in any order:
+`make verify` expects these events per run key, counted per type in any order:
 
-| Scenario | What lands | Expected events |
-|----------|------------|-----------------|
-| `on-time` | The complete file on time | `JOB_COMPLETED`, `SLA_MET` |
-| `slow` | A partial file on time (the daily CDR has none), the complete file after the breach | `SLA_WARNING`, `SLA_BREACH`, `JOB_COMPLETED`, `SLA_BREACH` |
-| `never` | A partial file at most, never the complete one | `SLA_WARNING`, `SLA_BREACH`, `SENSOR_DEADLINE_EXPIRED` |
-| `late` | The complete file on time, then a straggler after the run | `JOB_COMPLETED`, `SLA_MET`, `LATE_DATA_ARRIVAL`, `RERUN_ACCEPTED`, `JOB_COMPLETED` |
-| `fail-once` | The complete file on time; the rollup fails its first attempt | `JOB_FAILED`, `JOB_COMPLETED`, `SLA_MET` |
-
-When the files land, in the feed's zone:
-
-- Hourly CDR, hour H: on time at H+1:05, slow and late files at H+1:40.
-- Daily CDR, day D: the partner file at D+1 00:30 (slow at 02:15), the late CDR straggler at D+1 03:30. Its trigger, `daily-status`, passes once every hour of D has completed, the last rollup at about D+1 00:05.
-- Banking close, day D: the close marker at 17:05 (slow at 18:10), backdated transactions as the straggler at 18:40.
+| Scenario | Expected events |
+|----------|-----------------|
+| `on-time` | `JOB_COMPLETED`, `SLA_MET` |
+| `slow` | `SLA_WARNING`, `SLA_BREACH`, `JOB_COMPLETED`, `SLA_BREACH` |
+| `never` | `SLA_WARNING`, `SLA_BREACH`, `SENSOR_DEADLINE_EXPIRED` |
+| `late` | `JOB_COMPLETED`, `SLA_MET`, `LATE_DATA_ARRIVAL`, `RERUN_ACCEPTED`, `JOB_COMPLETED` |
+| `fail-once` | `JOB_FAILED`, `JOB_COMPLETED`, `SLA_MET` |
 
 The scenarios rotate across the feeds. A daily key plays scenario (feed index + day number) mod 5, so each day every daily template plays all five, one per feed. On a feed's daily CDR never day its hours rotate over all five scenarios, so hourly never keys fall only on those days. On other days its hours rotate over the four that land, and hours 21 to 23 are on time unless that day's daily CDR is slow.
 
-### Landing Files
+The plan does not cover DST changes: for London, New York and Los Angeles the generator skips the day of a clock change and the day before it. The next change is in March 2027.
+
+### Landing files
 
 Each delivery is one JSON file. `complete` is false for a partial file, and `rows` holds 6 rows for a partial file, 10 for a complete one and 2 for a straggler. A complete hourly file, with the first of its 10 rows shown:
 
@@ -114,11 +239,9 @@ Each delivery is one JSON file. `complete` is false for a partial file, and `row
  "sensor": "hourly-status#2026-12-08T05"}
 ```
 
-`at` is the planned landing time with its zone, and `hour` appears only in hourly files. A rollup writes one JSON object with `pipeline`, `run_key`, `files` (the landing files it read), `rows` and `value_sum`, the same bytes for the same files.
+`at` is the planned landing time with its zone. Every write is a conditional put, which S3 refuses when the object exists, so a repeated generator run lands nothing twice. A rollup writes one JSON object with `pipeline`, `run_key`, `files`, `rows` and `value_sum`.
 
-The generator runs every 5 minutes and writes what falls due in its slot or the one before, so a slot that fails is made up by the next one, at most about 8 minutes late. Every write is a conditional put, which S3 refuses when the object exists, so a repeated run lands nothing twice.
-
-## S3 Layout
+### S3 layout
 
 ```
 s3://{env}-telecom-data-{suffix}/
@@ -133,90 +256,15 @@ s3://{env}-telecom-data-{suffix}/
   harness/open.json, harness/windows/{start ms}-{check}.json                           check windows
 ```
 
-S3 notifies the landing queue only of `.json` files under `raw/`. A lifecycle rule expires every object in the bucket after `data_retention_days` (default 7), the fail-once markers and the check windows included.
+A lifecycle rule expires every object in the bucket after `data_retention_days` (default 7).
 
-## Deployment
-
-### Prerequisites
-
-- AWS CLI configured
-- Terraform >= 1.5
-- `zip` and `zipinfo` (the example's Lambda zips are packed on the host)
-- Docker (`make build-interlock` builds the Interlock Lambdas at `INTERLOCK_REF`; `make test`, `make lint` and `make tf-check` run in containers)
-- `deploy/terraform/terraform.tfvars`, copied from `terraform.tfvars.example`, with the region and, for Slack, the channel and the ARN of a Secrets Manager secret holding the bot token (without a secret alerts are only logged, and the example file shows how to create one)
-
-### Build and Deploy
-
-```bash
-# Initialize and deploy infrastructure (tf-apply runs build-all and
-# check-configs first)
-make tf-init
-make tf-apply
-
-# Restart EventBridge schedules (required after first deploy)
-make restart-schedules
-```
-
-Or in one step after initial `tf-init`:
-
-```bash
-make deploy   # runs tf-apply + restart-schedules
-```
-
-`aws_region` in `terraform.tfvars` sets the region, and `make deploy`, `make restart-schedules` and the harness targets read it back from the stack's `aws_region` output, which needs terraform on the host and `make tf-init`. A plain `make` ignores an `AWS_REGION` exported in the shell. A stack applied before that output existed needs one `make tf-apply` to create it. Until then, pass the region on the command line: `make restart-schedules AWS_REGION=<region>`.
-
-### Manual Invocation
-
-The generator takes the slot time from the scheduled event's `time`. Invoked by hand with a time, it writes what falls due in that slot and the one before, and nothing already written:
-
-```bash
-aws lambda invoke --function-name dev-feed-generator \
-  --cli-binary-format raw-in-base64-out \
-  --payload '{"time":"2026-12-12T03:05:00Z"}' /dev/stdout
-
-# Check output (the bucket is the telecom_data_bucket output)
-aws s3 ls s3://{bucket}/raw/ --recursive
-```
-
-A delivery made up this way lands late against its plan, so `make verify` can judge its run key a `MISMATCH`.
-
-### Checking a deployment
-
-Run `make verify` first: it reads the Interlock events table and compares each run key with the scenario plan.
-[HARNESS.md](HARNESS.md) covers its output, the read-only checks, the checks that change the stack and the release runbook.
-
-### Teardown
-
-```bash
-# Empty S3 bucket first (required for destroy)
-aws s3 rm s3://{bucket} --recursive
-
-make tf-destroy
-```
-
-`make tf-destroy` works without a prior build, because it creates empty stand-ins for any missing Lambda zip and renders the pipeline files if they are missing. If the pipeline files were rendered for another environment, terraform reports a message naming the `make render ENVIRONMENT=...` to run.
-
-The Slack secret is not managed by Terraform. Delete it by hand: `aws secretsmanager delete-secret --region <region> --secret-id <secret ARN>`.
-
-## Cost Estimate
-
-The demo moves very little data: a few hundred small JSON files a day. Rough daily volumes, counted from the code:
-
-| Resource | What drives it | About per day |
-|----------|----------------|---------------|
-| **Lambda** | Generator every 5 minutes (288), consumer per batch of landing files (under 200 files), rollups (about 175 runs with retries and reruns), run calendar (312), daily sensor (about 140), Interlock's six functions | 1,000 to 2,000 short invocations at 128 to 256 MB |
-| **Step Functions** | One execution per run key that triggers, plus reruns | about 150 executions |
-| **DynamoDB** | On demand; sensor, `RUN#` and stop rows, events | low thousands of writes |
-| **S3** | Small JSON objects, expired after `data_retention_days` (7) | a few hundred puts |
-| **SQS** | Landing queue, Interlock's alert queue | a few hundred messages |
-| **CloudWatch** | Logs kept `log_retention_days` (7), Interlock's alarms | small |
-| **KMS** | Only with `enable_cmk_encryption`: one key | |
-
-At these volumes the bill should stay small, a few dollars a month, with Step Functions transitions and CloudWatch alarms the items to watch. This is an estimate from the code, not a measured bill: check Cost Explorer after a day of running. Teardown removes everything.
-
-## Project Structure
+## Project structure
 
 ```
+.github/workflows/ci.yml        # CI: make test, lint, tf-check, check-region-guard, build-interlock and check-teardown
+Makefile                        # build, deploy, teardown, test and harness targets
+HARNESS.md                      # make verify, the live checks and the release runbook
+ruff.toml                       # lint settings
 generator/handler.py            # feed generator: writes the planned deliveries to raw/
 bronze_consumer/
     handler.py                  # SQS consumer of the landing queue
@@ -227,7 +275,7 @@ lambdas/
     run_calendar/handler.py     # RUN# and STOP_REMINDERS rows
 pipelines/
     timing.py                   # feeds, zones and every time per pipeline type
-    render.py                   # templates; renders the pipeline and mapping files (make render)
+    render.py                   # templates: renders the pipeline and mapping files (make render)
     scenario.py                 # scenario per run key, deliveries and expected events
 harness/
     verify.py                   # make verify
@@ -235,8 +283,28 @@ harness/
     readonly.py, changing.py    # the read-only checks and the checks that change the stack
     assertions.py               # verify's assertions
     events.py, control.py       # events table and control table reads
-    stack.py, windows.py, env.py
+    stack.py, windows.py, env.py  # resource names, check windows, check results
 deploy/
-    configcheck/main.go         # loads the rendered files with interlock's config checks (make check-configs)
-    terraform/                  # the stack, with the interlock module at INTERLOCK_REF
+    configcheck/main.go         # loads the rendered files with Interlock's config checks (make check-configs)
+    check_region_guard.sh       # make check-region-guard: the region guard of the make targets
+    check_teardown.sh           # make check-teardown: make tf-destroy on a tree with no build output
+    terraform/                  # the stack, with the Interlock module at INTERLOCK_REF
 ```
+
+Each Python package has its tests in a `tests/` directory beside it.
+
+## Teardown
+
+```bash
+# Empty the bucket first: it has no force_destroy
+bucket=$(terraform -chdir=deploy/terraform output -raw telecom_data_bucket)
+aws s3 rm "s3://$bucket" --recursive --region <region>
+
+make tf-destroy
+```
+
+The generator writes every 5 minutes until its Lambda is gone. If destroy stops on a bucket that is not empty, empty it again and rerun `make tf-destroy`.
+
+`make tf-destroy` works without a prior build, because it creates empty stand-ins for any missing Lambda zip and renders the pipeline files if they are missing. If the pipeline files were rendered for another environment, terraform reports a message naming the `make render ENVIRONMENT=...` to run.
+
+The Slack secret is not managed by Terraform. Delete it by hand: `aws secretsmanager delete-secret --region <region> --secret-id <secret ARN>`.
