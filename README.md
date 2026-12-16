@@ -143,7 +143,7 @@ S3 notifies the landing queue only of `.json` files under `raw/`. A lifecycle ru
 - Terraform >= 1.5
 - `zip` and `zipinfo` (the example's Lambda zips are packed on the host)
 - Docker (`make build-interlock` builds the Interlock Lambdas at `INTERLOCK_REF`; `make test`, `make lint` and `make tf-check` run in containers)
-- `deploy/terraform/terraform.tfvars`, copied from `terraform.tfvars.example`, with the region and the Slack token and channel (without them alerts are only logged)
+- `deploy/terraform/terraform.tfvars`, copied from `terraform.tfvars.example`, with the region and, for Slack, the channel and the ARN of a Secrets Manager secret holding the bot token (without a secret alerts are only logged, and the example file shows how to create one)
 
 ### Build and Deploy
 
@@ -281,7 +281,7 @@ Before tagging an Interlock release, run the demo against the release commit:
 
 Notes:
 
-- The changing checks need a quiet stack with working Slack (`slack_bot_token` and `slack_channel_id` set). The credentials are exported once when the container starts and must last the whole check: about 2.5 hours for `check-event-sink-dlq`.
+- The changing checks need a quiet stack with working Slack (`slack_secret_arn` and `slack_channel_id` set). The credentials are exported once when the container starts and must last the whole check: about 2.5 hours for `check-event-sink-dlq`.
 - After an upgrade of a stack that already has events, pass `SINCE=<upgrade time>` so verify leaves out what the older release did; a fresh deploy needs none. A `SINCE` later than the deploy can hide a real heartbeat `ALARM`, since verify lets the first `ALARM` of the heartbeat alarm and of the `{env}-interlock-component-watchdog` composite within 30 minutes of the earliest event it reads pass.
 - Check windows, like everything in the bucket, expire after `data_retention_days`. Run verify within that many days of the last changing check, or the keys it held come back as judged.
 - Fail-once markers expire with `data_retention_days` too.
@@ -307,6 +307,8 @@ aws s3 rm s3://{bucket} --recursive
 
 make tf-destroy
 ```
+
+The Slack secret is not managed by Terraform. Delete it by hand: `aws secretsmanager delete-secret --region <region> --secret-id <secret ARN>`.
 
 ## Cost Estimate
 

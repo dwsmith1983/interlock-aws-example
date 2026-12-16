@@ -4,8 +4,16 @@
 environment = "dev"
 aws_region  = "us-east-1"
 
-# Slack is optional: leave the token empty and alerts are only logged.
-slack_bot_token  = ""
+# Slack is optional: with no secret the alert-dispatcher only logs alerts.
+# To post to Slack, store the bot token as a plain text secret in the deploy
+# region, encrypted with the default aws/secretsmanager key. Paste the token,
+# press Enter, then Ctrl-D:
+#   aws secretsmanager create-secret --region <region> --name <name> --secret-string file:///dev/stdin
+# Copy the full ARN the command prints into slack_secret_arn. A name or a
+# partial ARN does not match the IAM grant.
+# slack_channel_id is required once slack_secret_arn is set. A channel with no
+# secret is accepted, but alerts are still only logged.
+slack_secret_arn = ""
 slack_channel_id = ""
 
 # Optional email subscription to the critical and high alert topics. AWS sends

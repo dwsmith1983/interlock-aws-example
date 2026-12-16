@@ -14,7 +14,7 @@ module "interlock" {
   lambda_memory_size  = 256
   log_retention_days  = var.log_retention_days
   sfn_timeout_seconds = 18000
-  slack_bot_token     = var.slack_bot_token
+  slack_secret_arn    = var.slack_secret_arn
   slack_channel_id    = var.slack_channel_id
 
   # The demo must tear down with terraform destroy.
