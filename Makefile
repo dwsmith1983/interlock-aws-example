@@ -1,6 +1,6 @@
 .PHONY: build-generator build-bronze build-interlock build-dashboard-api build-daily-sensor build-run-calendar build-rollup build-dashboard build-all tf-init tf-apply tf-destroy clean deploy restart-schedules test lint tf-check check-interlock-ref render check-configs verify \
 	check-readonly check-rule-dimensions check-config-index check-watchdog-policy check-alarm-history check-read-capacity \
-	check-sns-topics check-throttled-alerts check-watchdog-heartbeat check-event-sink-dlq check-restore
+	check-sns-topics check-throttled-alerts check-watchdog-heartbeat check-event-sink-dlq check-restore check-region-guard
 
 SHELL := bash
 
@@ -9,7 +9,16 @@ BRONZE_DIR := bronze_consumer
 BUILD_DIR := build
 DEPLOY_DIR := deploy/terraform
 ENVIRONMENT ?= dev
-AWS_REGION ?= ap-southeast-1
+
+# The region comes from the stack's aws_region output, read when a recipe
+# needs it, so make deploy reads it after terraform apply. With a recursive =, a
+# plain make ignores an AWS_REGION exported in the shell, while make -e takes
+# it. make X AWS_REGION=... still overrides the output. Unexported, so recipes
+# that never use it do not run terraform output for their environment. The
+# targets that need it pass it by flag.
+AWS_REGION = $(shell terraform -chdir=$(DEPLOY_DIR) output -raw aws_region 2>/dev/null)
+unexport AWS_REGION
+REGION_GUARD = $(if $(AWS_REGION),,$(error no aws_region output: needs terraform on the host, make tf-init and an applied stack (one make tf-apply creates the output), or pass AWS_REGION=<region>))
 
 # Interlock v0.12.0, the commit the module source and the Lambda binaries both come from.
 # deploy/terraform/interlock.tf must pin the same ref (make check-interlock-ref).
@@ -149,7 +158,7 @@ tf-destroy:
 SCHEDULE_RULES := feed-generator-schedule run-calendar-runs run-calendar-stops
 
 restart-schedules:
-	@echo "Cycling EventBridge schedules..."
+	$(REGION_GUARD)@echo "Cycling EventBridge schedules..."
 	@for rule in $(SCHEDULE_RULES); do \
 		name=$(ENVIRONMENT)-$$rule; \
 		aws events disable-rule --name $$name --region $(AWS_REGION) && sleep 2 && \
@@ -174,7 +183,7 @@ test:
 # flags. Credentials, ENVIRONMENT and SINCE reach docker as variables by name,
 # never in the command; --init and exec let Ctrl-C reach Python. SINCE
 # (YYYY-MM-DDTHH:MM:SSZ) defaults to the earliest event.
-HARNESS = set -o pipefail; creds=$$(aws configure export-credentials --format env) && unset AWS_SESSION_TOKEN && \
+HARNESS = $(REGION_GUARD)set -o pipefail; creds=$$(aws configure export-credentials --format env) && unset AWS_SESSION_TOKEN && \
 	eval "$$creds" && $(SRC_TAR) | $(DOCKER_RUN) --init -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY \
 	-e AWS_SESSION_TOKEN -e AWS_REGION=$(AWS_REGION) -e ENVIRONMENT -e SINCE $(2) $(PY_IMAGE) sh -c '$(UNPACK); \
 	pip install -q --root-user-action=ignore --disable-pip-version-check boto3==$(BOTO3_VERSION); \
@@ -238,3 +247,11 @@ tf-check: check-interlock-ref check-configs
 		terraform fmt -check -recursive $(DEPLOY_DIR); \
 		terraform -chdir=$(DEPLOY_DIR) init -backend=false -input=false -no-color >/dev/null; \
 		terraform -chdir=$(DEPLOY_DIR) validate -no-color'
+
+# Dry runs restart-schedules, verify and deploy in the Go image, which has no
+# terraform, so the aws_region output is missing. The script then puts a stub
+# terraform on PATH to stand in for an applied stack.
+check-region-guard:
+	set -o pipefail; $(SRC_TAR) | $(DOCKER_RUN) $(GO_IMAGE) sh -c '$(UNPACK); \
+		if command -v terraform; then echo "terraform must not be installed here" >&2; exit 1; fi; \
+		sh deploy/check_region_guard.sh'

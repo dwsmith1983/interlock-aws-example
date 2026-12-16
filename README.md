@@ -163,7 +163,7 @@ Or in one step after initial `tf-init`:
 make deploy   # runs tf-apply + restart-schedules
 ```
 
-`make deploy` and `make restart-schedules` use `AWS_REGION` (default `ap-southeast-1`, also read from the environment), which must match `aws_region` in `terraform.tfvars`, e.g. `make deploy AWS_REGION=us-east-1`.
+`aws_region` in `terraform.tfvars` sets the region, and `make deploy`, `make restart-schedules` and the harness targets read it back from the stack's `aws_region` output, which needs terraform on the host and `make tf-init`. A plain `make` ignores an `AWS_REGION` exported in the shell. A stack applied before that output existed needs one `make tf-apply` to create it. Until then, pass the region on the command line: `make restart-schedules AWS_REGION=<region>`.
 
 ### Manual Invocation
 
@@ -187,7 +187,7 @@ A delivery made up this way lands late against its plan, so `make verify` can ju
 ```bash
 make verify                                # judge every key since the earliest event
 make verify SINCE=2026-12-09T03:00:00Z     # after an upgrade: judge only keys from this time on
-make verify ENVIRONMENT=dev AWS_REGION=ap-southeast-1
+make verify ENVIRONMENT=dev AWS_REGION=<region>   # region given by hand, not read from the aws_region output
 ```
 
 A run key is judged once its period (hour `H:00`, or local midnight for daily pipelines) began at or after `SINCE` and its cutoff, watch window and 15 more minutes have passed; until then it is pending. Each tracked event type must appear as often as the scenario expects, in any order. Defect events (`RETRY_EXHAUSTED`, `SFN_TIMEOUT` and the like) fail a key; `EVALUATION_RELEASED` is listed but does not. The first output line shows the `SINCE` in use, then a table of judged keys per pipeline type and scenario.
@@ -290,7 +290,7 @@ Notes:
 - The daily sensor is invoked asynchronously by EventBridge. A `JOB_COMPLETED` it fails on three times (Lambda's two retries) is never counted, so that day's `daily-status` never passes, the daily CDR date ends in `SENSOR_DEADLINE_EXPIRED`, and verify reports it as a `MISMATCH`.
 - DST: London, New York and Los Angeles have no plan for the day of a clock change or the day before it. The next change is in March 2027.
 - The demo never fails the banking `consumer_lag` rule: a made up slot lands at most about 8 minutes late, inside the 600 second limit.
-- `AWS_REGION` (default `ap-southeast-1`) must match `aws_region` in `terraform.tfvars` (default `us-east-1` in `variables.tf`).
+- The harness targets take the region from the stack's `aws_region` output, or from `AWS_REGION=<region>` on the make command line. They stop with `no aws_region output` when neither is there.
 - Event-sink messages that reach `{env}-interlock-event-sink-dlq` after the check's replay stay there. Replay each by hand: invoke `{env}-interlock-event-sink` with the message's `requestPayload`, then delete the message (Interlock's `terraform.md`, Unwritten Events).
 - Alerts that queued during a check window reach Slack late after the restore. That is expected.
 - An interrupted check leaves `harness/open.json`: run `make check-restore CONFIRM=1`.
