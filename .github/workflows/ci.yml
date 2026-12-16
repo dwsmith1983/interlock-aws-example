@@ -48,6 +48,18 @@ jobs:
       - name: Render, check the configs with interlock, fmt and validate
         run: make tf-check
 
+  region-guard:
+    name: Region guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Dry run the region targets with no Terraform state
+        run: make check-region-guard
+
   build-interlock:
     name: Build interlock
     runs-on: ubuntu-latest

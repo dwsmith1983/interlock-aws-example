@@ -1,3 +1,8 @@
+output "aws_region" {
+  description = "Region the stack is deployed in, read by the Makefile"
+  value       = var.aws_region
+}
+
 output "telecom_data_bucket" {
   description = "Name of the S3 bucket for generated telecom data"
   value       = aws_s3_bucket.telecom_data.id

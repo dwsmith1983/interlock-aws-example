@@ -7,7 +7,11 @@ variable "environment" {
 variable "aws_region" {
   description = "AWS region for all resources"
   type        = string
-  default     = "us-east-1"
+
+  validation {
+    condition     = can(regex("^[a-z]+(-[a-z]+)+-[0-9]+$", var.aws_region))
+    error_message = "aws_region must be an AWS region name, the one the stack runs in, not the <region> placeholder."
+  }
 }
 
 variable "tags" {

@@ -2,7 +2,10 @@
 # placeholder or the default; never commit real values.
 
 environment = "dev"
-aws_region  = "us-east-1"
+
+# Required. After the first apply the make targets that need the region read
+# it from the aws_region output, so set it here only.
+aws_region = "<region>"
 
 # Slack is optional: with no secret the alert-dispatcher only logs alerts.
 # To post to Slack, store the bot token as a plain text secret in the deploy
