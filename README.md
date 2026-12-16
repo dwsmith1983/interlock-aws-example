@@ -354,5 +354,3 @@ deploy/
     configcheck/main.go         # loads the rendered files with interlock's config checks (make check-configs)
     terraform/                  # the stack, with the interlock module at INTERLOCK_REF
 ```
-
-`banking/`, `dashboard/` and `lambdas/dashboard_api/` are left from earlier versions. `make build-all` skips them and Terraform deploys none of them; the dashboard comes back after v0.12.0.
