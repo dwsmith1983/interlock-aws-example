@@ -65,15 +65,14 @@ variable "bronze_timeout_s" {
 }
 
 # Alerting
-variable "slack_bot_token" {
-  description = "Slack Bot API token for pipeline alerts (empty = logging only)"
+variable "slack_secret_arn" {
+  description = "ARN of a Secrets Manager secret in the deploy region holding the Slack bot token as plain text, encrypted with the default key (empty = no Slack, alerts are only logged)"
   type        = string
-  sensitive   = true
   default     = ""
 }
 
 variable "slack_channel_id" {
-  description = "Slack channel ID for pipeline alerts"
+  description = "Slack channel ID for pipeline alerts (required when slack_secret_arn is set)"
   type        = string
   default     = ""
 }
