@@ -1,4 +1,4 @@
-.PHONY: build-generator build-bronze build-interlock build-dashboard-api build-daily-sensor build-run-calendar build-rollup build-dashboard build-all tf-init tf-apply tf-destroy clean deploy restart-schedules test lint tf-check check-interlock-ref render check-configs check-teardown verify \
+.PHONY: build-generator build-bronze build-interlock build-daily-sensor build-run-calendar build-rollup build-all tf-init tf-apply tf-destroy clean deploy restart-schedules test lint tf-check check-interlock-ref render check-configs check-teardown verify \
 	check-readonly check-rule-dimensions check-config-index check-watchdog-policy check-alarm-history check-read-capacity \
 	check-sns-topics check-throttled-alerts check-watchdog-heartbeat check-event-sink-dlq check-restore check-region-guard
 
@@ -101,15 +101,6 @@ build-interlock: check-interlock-ref
 		echo $(INTERLOCK_REF) > /out/.ref; \
 		chown $(shell id -u):$(shell id -g) /out/*.zip /out/.ref'
 
-build-dashboard-api:
-	@echo "Packaging dashboard-api Lambda..."
-	@mkdir -p $(BUILD_DIR)/dashboard-api-pkg
-	@pip install -r lambdas/dashboard_api/requirements.txt -t $(BUILD_DIR)/dashboard-api-pkg --quiet
-	@cp lambdas/dashboard_api/handler.py $(BUILD_DIR)/dashboard-api-pkg/
-	@cd $(BUILD_DIR)/dashboard-api-pkg && zip -r ../dashboard-api.zip . -x '*/__pycache__/*' '*.pyc' '*/.dist-info/*'
-	@rm -rf $(BUILD_DIR)/dashboard-api-pkg
-	@echo "Built $(BUILD_DIR)/dashboard-api.zip"
-
 # The daily sensor imports pipelines/, so it goes into the zip; boto3 comes
 # with the runtime. A stale zip is removed first.
 build-daily-sensor:
@@ -140,11 +131,6 @@ build-rollup:
 	@zipinfo -1 $(BUILD_DIR)/rollup.zip | awk '/(^|\/)tests\// {bad = 1} $$0 ~ /^(lambdas\/rollup\/handler|pipelines\/(scenario|render|timing))\.py$$/ {ok++} END {exit bad || ok != 4}' || \
 		{ echo "$(BUILD_DIR)/rollup.zip must hold its handler and pipelines/ and no tests" >&2; exit 1; }
 	@echo "Built $(BUILD_DIR)/rollup.zip"
-
-build-dashboard:
-	@echo "Building dashboard static site..."
-	@cd dashboard && npm run build
-	@echo "Dashboard built in dashboard/dist/"
 
 build-all: build-generator build-bronze build-interlock build-daily-sensor build-run-calendar build-rollup
 	@echo "All build artifacts ready in $(BUILD_DIR)/"
@@ -189,7 +175,6 @@ deploy: tf-apply restart-schedules
 clean:
 	rm -rf $(BUILD_DIR)
 
-# The lambdas/dashboard_api tests come back with the dashboard after v0.12.0.
 test:
 	set -o pipefail; $(SRC_TAR) | $(DOCKER_RUN) $(PY_IMAGE) sh -c '$(UNPACK); \
 		pip install -q --root-user-action=ignore boto3==$(BOTO3_VERSION) pytest==$(PYTEST_VERSION) "moto[dynamodb,s3]==$(MOTO_VERSION)"; \
