@@ -71,3 +71,15 @@ jobs:
 
       - name: Build the interlock Lambdas at INTERLOCK_REF
         run: make build-interlock
+
+  teardown:
+    name: Teardown
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Run make tf-destroy against stubs with no build output
+        run: make check-teardown

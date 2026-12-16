@@ -1,4 +1,4 @@
-.PHONY: build-generator build-bronze build-interlock build-dashboard-api build-daily-sensor build-run-calendar build-rollup build-dashboard build-all tf-init tf-apply tf-destroy clean deploy restart-schedules test lint tf-check check-interlock-ref render check-configs verify \
+.PHONY: build-generator build-bronze build-interlock build-dashboard-api build-daily-sensor build-run-calendar build-rollup build-dashboard build-all tf-init tf-apply tf-destroy clean deploy restart-schedules test lint tf-check check-interlock-ref render check-configs check-teardown verify \
 	check-readonly check-rule-dimensions check-config-index check-watchdog-policy check-alarm-history check-read-capacity \
 	check-sns-topics check-throttled-alerts check-watchdog-heartbeat check-event-sink-dlq check-restore check-region-guard
 
@@ -50,6 +50,12 @@ UNPACK := set -e; mkdir /w; cd /w; tar -xf -
 RENDERED_DIR := $(BUILD_DIR)/rendered
 SFN_TIMEOUT_SECONDS := $(shell awk '$$1 == "sfn_timeout_seconds" {print $$3}' $(DEPLOY_DIR)/interlock.tf)
 
+# The Lambda zips terraform hashes with filebase64sha256: the example's, named
+# in the .tf files, and interlock's handlers. STUB_ZIPS creates any that are
+# missing as empty stand-ins.
+LAMBDA_ZIPS = $(shell grep -ho 'build/[a-z-]*\.zip' $(DEPLOY_DIR)/*.tf) $(INTERLOCK_HANDLERS:%=$(BUILD_DIR)/interlock/%.zip)
+STUB_ZIPS = for f in $(LAMBDA_ZIPS); do [ -e $$f ] || { mkdir -p $$(dirname $$f) && : >$$f; }; done
+
 check-interlock-ref:
 	@[[ "$(INTERLOCK_REF)" =~ ^[0-9a-f]{40}$$ ]] || \
 		{ echo "INTERLOCK_REF must be a full 40-character commit sha, not '$(INTERLOCK_REF)'" >&2; exit 1; }
@@ -81,7 +87,7 @@ build-bronze:
 # written last. A finished build at INTERLOCK_REF is kept: every build gives
 # new zip bytes, which would make each plan update the six Lambdas.
 build-interlock: check-interlock-ref
-	@ok=1; for h in $(INTERLOCK_HANDLERS); do [[ -f $(BUILD_DIR)/interlock/$$h.zip ]] || ok=0; done; \
+	@ok=1; for h in $(INTERLOCK_HANDLERS); do [[ -s $(BUILD_DIR)/interlock/$$h.zip ]] || ok=0; done; \
 	if [[ $$ok == 1 && "$$(cat $(BUILD_DIR)/interlock/.ref 2>/dev/null)" == "$(INTERLOCK_REF)" ]]; then \
 		echo "$(BUILD_DIR)/interlock is already built at INTERLOCK_REF $(INTERLOCK_REF)"; exit 0; fi; \
 	echo "Building the interlock Lambdas at INTERLOCK_REF $(INTERLOCK_REF)..."; \
@@ -151,8 +157,18 @@ tf-init:
 tf-apply: build-all check-configs
 	cd $(DEPLOY_DIR) && terraform apply
 
+# Destroy only hashes the Lambda zips, so after make clean or on a fresh clone
+# empty stand-ins take their place, without .ref, and a zip already built is
+# left alone. build/rendered comes from make render if it is missing.
 tf-destroy:
+	$(STUB_ZIPS)
+	[[ -f $(RENDERED_DIR)/environment ]] || $(MAKE) render
 	cd $(DEPLOY_DIR) && terraform destroy
+
+# Runs make tf-destroy in the Go image, which has make and git, with a stub
+# terraform and docker first on PATH (deploy/check_teardown.sh).
+check-teardown:
+	set -o pipefail; $(SRC_TAR) | $(DOCKER_RUN) $(GO_IMAGE) sh -c '$(UNPACK); sh deploy/check_teardown.sh'
 
 # The rate() rules: the generator and the run calendar's two jobs (run_calendar.tf).
 SCHEDULE_RULES := feed-generator-schedule run-calendar-runs run-calendar-stops
@@ -242,8 +258,7 @@ check-configs: check-interlock-ref render
 # Empty stub zips stand in for the Lambda packages that filebase64sha256 reads.
 tf-check: check-interlock-ref check-configs
 	set -o pipefail; $(SRC_TAR) | $(DOCKER_RUN) --entrypoint sh $(TF_IMAGE) -c '$(UNPACK); \
-		for f in $$(grep -ho "build/[a-z-]*\.zip" $(DEPLOY_DIR)/*.tf) $(INTERLOCK_HANDLERS:%=build/interlock/%.zip); do \
-			mkdir -p $$(dirname $$f); touch $$f; done; \
+		$(STUB_ZIPS); \
 		terraform fmt -check -recursive $(DEPLOY_DIR); \
 		terraform -chdir=$(DEPLOY_DIR) init -backend=false -input=false -no-color >/dev/null; \
 		terraform -chdir=$(DEPLOY_DIR) validate -no-color'

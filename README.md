@@ -308,6 +308,8 @@ aws s3 rm s3://{bucket} --recursive
 make tf-destroy
 ```
 
+`make tf-destroy` works without a prior build, because it creates empty stand-ins for any missing Lambda zip and renders the pipeline files if they are missing. If the pipeline files were rendered for another environment, terraform reports a message naming the `make render ENVIRONMENT=...` to run.
+
 The Slack secret is not managed by Terraform. Delete it by hand: `aws secretsmanager delete-secret --region <region> --secret-id <secret ARN>`.
 
 ## Cost Estimate
